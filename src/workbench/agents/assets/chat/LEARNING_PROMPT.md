@@ -49,9 +49,10 @@ Stopping the integral term from growing while the actuator is saturated.
 
 RULES:
 
-1. Structure: one `#` line with the path name, then `##` topics, each with `###` subtopics. Nothing
-   deeper than `###`.
-2. Status marker right after the hashes on every `##` and `###` line: `[x]` covered and understood,
+1. Structure: one `#` line with the path name, then `##` topics, each with `###` subtopics. A
+   subtopic may have parts one level deeper (`####`, then `#####`); keep any deeper levels
+   CURRENT OUTLINE already has, and add one only for a real part of a subtopic.
+2. Status marker right after the hashes on every heading below `#`: `[x]` covered and understood,
    `[~]` started but not finished, `[ ]` not started. Mark `[x]` only when the conversation shows I
    actually worked through it.
 3. Keep every topic and subtopic from CURRENT OUTLINE with exactly the same heading text, including

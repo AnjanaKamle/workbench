@@ -26,6 +26,8 @@ entry. Use one or two commands; each validates, privacy-scans, commits and pushe
    ```
    `set` also takes `--name` and `--summary`; `add` also takes `--id` and `--notes`. Leave out
    `--under` on `add` only to create a new phase (or topic). Each command sets the repo's focus.
+   Learning paths work the same way: pass the learning path id instead of a project id. Subtopics
+   nest to any depth, `--depends-on` links subtopics, and learning statuses have no `parked`.
 3. Or, if this message changed nothing worth recording (refactor, formatting, discussion that settled
    nothing), run `workbench hook-check --mark-seen` and reply "Workbench: no update needed".
 

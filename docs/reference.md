@@ -121,7 +121,7 @@ under: wrist-differential
 
 ### 1.5 Status Roll-up
 
-An item with parts (a phase or topic with components, a component with nested components, a learning topic with subtopics) follows its parts:
+An item with parts (a phase or topic with components, a component with nested components, a learning topic with subtopics, a subtopic with nested subtopics) follows its parts:
 
 - When its last open part becomes `done`, the item becomes `done`.
 - When a part of a `done` item is reopened, or an unfinished part is added under it, the item goes back to `in_progress`.
@@ -160,7 +160,17 @@ topics:
         name: Aliasing & Folding
         status: done
         summary: Spectral folding above Fs/2 and oversampling trade-offs.
+        subtopics:                # subtopics nest to any depth, like components
+          - id: anti-aliasing-filters
+            name: Anti-aliasing filters
+            status: done
+      - id: reconstruction
+        name: Reconstruction
+        status: in_progress
+        depends_on: [aliasing]    # other subtopics (any depth, same path) to study first
 ```
+
+Subtopics mirror project components: they nest to any depth, ids are unique across the whole path, and `depends_on` lists other subtopics to study first (an existing subtopic id, not the subtopic itself, no cycles). Topics have no `depends_on`, like phases; their order is the study order. Learning statuses are `not_started`, `in_progress` and `done` (no `parked`).
 
 Topics are listed in study order. The dashboard numbers them (1, 2, 3, ...) in the navigation tree, the contents list (`TOPIC 01`), the topic strip in the header and the map, the way a phased project numbers its phases; unlike `uses_phases` for projects, there is no switch, since a learning path is always worked through in order. To change the order, use the ↑ / ↓ buttons under each topic in the Contents panel (`POST /api/learning/{id}/items/{item_id}/move`, section 5), edit the file, or re-import the path with its topics in the new order: `workbench learning import` follows the order of the imported file and keeps any topic the file leaves out, after the others.
 
@@ -270,10 +280,10 @@ Every command runs on the laptop (where `~/.workbench/config.toml` and the `~/.w
 | `workbench --version` | Print the version (the same for the CLI, server, web UI and desktop app). |
 | `workbench setup` | `--home <dir>`. Interactive wizard: asks for the data repository, GitHub owners, author emails, scan roots and the optional LLM privacy review; writes `config.toml`, clones `workbench-data`, installs the agent skills, hooks and the macOS discovery job after the user types `yes`. |
 | `workbench install` | `--home <dir>` (required), `--claude`, `--gemini`, `--launchd`. Install or refresh the skills and hooks for each agent, and the macOS `launchd` job. |
-| `workbench show` | `--id <project>`, `--item <item-id>`, `--brief`. Without `--id`, the project registered for the current repo. |
+| `workbench show` | `--id <project-or-path>`, `--item <item-id>`, `--brief`. Without `--id`, the project registered for the current repo. A learning path id works the same way. |
 | `workbench focus` | `--set <project>[/<item>]`, `--clear`. Without options, print the current repo's focus. |
-| `workbench set <project> <item-id>` | `--status`, `--name`, `--summary`, `--notes`, `--depends-on <ids>`. Text options replace the field; an empty value clears it. |
-| `workbench add <project>` | `--name` (required), `--under <item-id>`, `--id`, `--status`, `--summary`, `--notes`, `--depends-on <ids>`. Without `--under`, adds a phase (or topic). |
+| `workbench set <project-or-path> <item-id>` | `--status`, `--name`, `--summary`, `--notes`, `--depends-on <ids>`. Text options replace the field; an empty value clears it. On a learning path the item is a topic or subtopic at any depth; `--depends-on` applies to subtopics only, and `parked` is refused. |
+| `workbench add <project-or-path>` | `--name` (required), `--under <item-id>`, `--id`, `--status`, `--summary`, `--notes`, `--depends-on <ids>`. Without `--under`, adds a phase (or topic). On a learning path, adds a topic, or a subtopic under any topic or subtopic. |
 | `workbench begin` | `--id <project>` or `--learning <path-id>`. Prints the `project.yaml` / `path.yaml` path in a fresh worktree. |
 | `workbench push <worktree>` | `-m/--message` (required), `--allow-removals`. Validates, privacy-checks, commits as `review(...)` and pushes. |
 | `workbench validate [<path>]` | A metadata file or a `workbench-data` directory (default: the local clone). |

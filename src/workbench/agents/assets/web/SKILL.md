@@ -18,7 +18,7 @@ When unsure whether something is worth recording, ask the owner in one short sen
 ```
 list_projects()                    → every project and learning path: id, name, status
 show_project(project_id)           → the project's outline: [status] name (id): summary, notes
-show_learning_path(path_id)        → topics and subtopics with status and id
+show_learning_path(path_id)        → topics and (nested) subtopics with status and id
 ```
 
 Use the ids exactly as printed. If the conversation does not make clear which project or item
@@ -33,6 +33,7 @@ add_item(project_id, name, parent_id?, summary?, status?) → a new problem or a
 suggest_item(project_id, name, summary?, under?)       → your own idea, for the owner to review
 set_learning_item_status(path_id, item_id, status)
 update_learning_item_notes(path_id, item_id, notes?, summary?)
+add_learning_item(path_id, name, parent_id?, summary?, status?) → a topic or subtopic to learn
 ```
 
 Usually one call is enough, two at most. Each write is committed on the dashboard on its own,

@@ -2,7 +2,8 @@
  * The learning workspace ("learning" / "learning-path" routes): navigation tree, the selected
  * path's contents with the study-item inspector, and the curriculum map with its context panel.
  */
-import { useWorkbench } from "@workbench-core";
+import { useWorkbench, pendingKeys } from "@workbench-core";
+import { AddItemInline } from "../components/Editing";
 import { LearningItemInspector } from "../components/Inspector";
 import { LearningHeader } from "../components/LearningHeader";
 import { LearningNavPanel } from "../components/LearningNavPanel";
@@ -16,7 +17,14 @@ import { useRevealSelection } from "../revealSelection";
 
 // Learning Workspace — Three Coordinated Resizable Panels + Adjustable Context Panel
 export function LearningPage() {
-  const { activeLearningPath: activeLp, activeLearningItem, selection } = useWorkbench();
+  const {
+    activeLearningPath: activeLp,
+    activeLearningItem,
+    selection,
+    isPending,
+    addLearningItem,
+    selectLearningPath,
+  } = useWorkbench();
   const { panelWidths, mobilePanel } = useLook();
   useRevealSelection(activeLp?.id, selection.subtopicId ?? selection.topicId, mobilePanel);
 
@@ -56,6 +64,18 @@ export function LearningPage() {
             <LearningItemInspector />
 
             <LearningTopicList learningPath={activeLp} />
+            <AddItemInline
+              testId="add-topic"
+              label="Add topic"
+              placeholder="Topic name"
+              busy={isPending(pendingKeys.learningStructure(activeLp.id))}
+              className="add-phase"
+              onAdd={async (name) => {
+                const id = await addLearningItem(activeLp.id, { parentId: null, name });
+                if (id) selectLearningPath(activeLp.id, id, null);
+                return id !== null;
+              }}
+            />
           </div>
         ) : (
           <div className="empty-pane-card">Select a learning path.</div>

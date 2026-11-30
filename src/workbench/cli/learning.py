@@ -33,7 +33,7 @@ learning_app = typer.Typer(help="Manage learning paths.")
 def cmd_learning_import(
     file: Path = typer.Argument(..., help="YAML or Markdown outline to import as a learning path"),
 ) -> None:
-    """Import a learning path from YAML or a Markdown outline (# Name, ## Topic, ### Subtopic).
+    """Import a learning path from YAML or a Markdown outline (# Name, ## Topic, ### Subtopic, #### ...).
 
     Re-importing into an existing path merges: statuses only move forward and no item is removed.
     """

@@ -296,7 +296,7 @@ function useCardMap() {
 
 function GroupCard({ group, minutes }: { group: TodayGroup; minutes: number | null }) {
   const wb = useWorkbench();
-  const { today, snapshot } = wb;
+  const { today } = wb;
   const [showAll, setShowAll] = useState(false);
   const { now, next } = group;
   const allDone = group.total > 0 && group.done === group.total;
@@ -318,15 +318,7 @@ function GroupCard({ group, minutes }: { group: TodayGroup; minutes: number | nu
       wb.openProjectAt(step.ownerId, step.itemId);
       return;
     }
-    const path = snapshot.learning.find((lp) => lp.id === step.ownerId);
-    const topic = path?.topics?.find(
-      (t) => t.id === step.itemId || t.subtopics?.some((s) => s.id === step.itemId),
-    );
-    wb.selectLearningPath(
-      step.ownerId,
-      topic?.id,
-      topic && topic.id !== step.itemId ? step.itemId : undefined,
-    );
+    wb.openLearningAt(step.ownerId, step.itemId);
   };
 
   const openOwner = () =>

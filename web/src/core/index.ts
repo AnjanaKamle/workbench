@@ -5,13 +5,13 @@
  * Public surface
  * - Types: Project, Phase, Component, ProjectRepo, Suggestion, LearningPath, Topic, Subtopic (generated schema
  *   types), SnapshotData, SyncStatus, Route, Selection, ExpandKind, WorkbenchState, WorkbenchView,
- *   WorkbenchActions, Workbench, ComponentEntry, ParentRef, DetailItem, TreeItem, TreeGroup.
+ *   WorkbenchActions, Workbench, ComponentEntry, LearningEntry, ParentRef, DetailItem, TreeItem, TreeGroup.
  * - React: <WorkbenchProvider>, useWorkbench() -> Workbench (state + derived + actions in one
  *   object), useWorkbenchStore().
  * - Store: createWorkbench(options) -> {getState, subscribe, actions, start, stop}, selectView(state),
  *   pendingKeys (keys for isPending), initialState().
  * - Actions (on useWorkbench()): navigation/selection (navigate, selectProject, openProjectAt,
- *   selectLearningPath, clearComponentSelection, setExpanded, setFilter, setShowArchived), data
+ *   selectLearningPath, openLearningAt, clearComponentSelection, setExpanded, setFilter, setShowArchived), data
  *   (refresh, sync), status writes (setItemStatus, setProjectStatus, setLearningStatus,
  *   setLearningItemStatus), text edits — optimistic, revert on failure, resolve true/false —
  *   (updateProjectFields(projectId, {name?, description?}), updateItemFields(projectId, itemId,
@@ -19,17 +19,20 @@
  *   description?}), updateLearningItemFields(pathId, itemId, {name?, summary?, notes?,
  *   description?})), structure edits — server-authoritative, pending key pendingKeys.structure —
  *   (addItem(projectId, {parentId, name, id?, status?, summary?, position?}) -> new id | null,
- *   moveItem(projectId, itemId, {parentId?, position}), moveLearningItem(pathId, itemId, position),
+ *   moveItem(projectId, itemId, {parentId?, position}), addLearningItem(pathId, {parentId, name, id?,
+ *   status?, summary?, position?}) -> new id | null (pending key pendingKeys.learningStructure),
+ *   moveLearningItem(pathId, itemId, position),
  *   deleteItem(projectId, itemId),
  *   setParent(projectId, {parent, under} | null)), suggestions inbox — the row leaves the inbox
  *   optimistically, pending key pendingKeys.suggestion — (keepSuggestion(projectId, suggestionId)
  *   -> new item id | null, dismissSuggestion(projectId, suggestionId)), dismissError, optimisticWrite.
  *   Failures set `lastError` ({message, detail?, seq}); `detail` is the server's reason.
- * - Statuses: ITEM_STATUSES (phases/components), LEARNING_ITEM_STATUSES (topics/subtopics),
+ * - Statuses: ITEM_STATUSES (phases/components), LEARNING_ITEM_STATUSES (topics/subtopics, any depth),
  *   ENTITY_STATUSES (projects/learning paths), STATUS_LABELS.
  * - Derive (pure helpers): getProjectGroups, getGroupChildren, indexProjectComponents,
  *   countDescendants, locateProjectItem, getDependencies, getDependents, findItemStatus,
- *   withItemStatus, findLearningItem, withLearningItemStatus, buildParentIndex, buildChildIndex,
+ *   withItemStatus, findLearningItem, withLearningItemStatus, indexLearningSubtopics,
+ *   countLearningDescendants, getLearningDependencies, getLearningDependents, buildParentIndex, buildChildIndex,
  *   childProjectsAt, isChildProject, isListedProject, ROOT_SLOT, projectUsesPhases,
  *   isNewDiscoveredProject, getItemShortDescription, sortByName, sortByRecent, matchesQuery, filterByQuery,
  *   getRelatedLearning, getRelatedProjects, getComponentDetailItems, getLearningSubtopicItems,
@@ -51,6 +54,7 @@ export {
   pendingKeys,
   indexProjects,
   componentIndexOf,
+  learningIndexOf,
   type Route,
   type Selection,
   type ExpandKind,
@@ -68,6 +72,7 @@ export {
   type LearningFields,
   type LearningItemFields,
   type AddItemInput,
+  type AddLearningItemInput,
   type MoveTarget,
   type ParentLink,
 } from "./store";

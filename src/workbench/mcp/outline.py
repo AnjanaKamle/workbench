@@ -123,7 +123,14 @@ def format_learning_path(path: dict[str, Any]) -> str:
     for topic in topics:
         lines.append(_line(0, topic))
         lines.extend(_details(0, topic))
-        for sub in topic.get("subtopics") or []:
-            lines.append(_line(1, sub))
-            lines.extend(_details(1, sub))
+        lines.extend(_subtopic_lines(topic.get("subtopics") or [], 1))
     return "\n".join(lines)
+
+
+def _subtopic_lines(subtopics: list[dict[str, Any]], depth: int) -> list[str]:
+    out: list[str] = []
+    for sub in subtopics:
+        out.append(_line(depth, sub))
+        out.extend(_details(depth, sub))
+        out.extend(_subtopic_lines(sub.get("subtopics") or [], depth + 1))
+    return out

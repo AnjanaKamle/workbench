@@ -183,3 +183,144 @@ def test_learning_chat_prompt_example_parses_to_a_valid_path() -> None:
     assert data["topics"]
     data["updated"] = "2026-10-28"
     LearningPath.model_validate(data)
+
+
+DEEP_OUTLINE = """# Kinematics
+
+## [~] Product of exponentials
+### [x] Space-frame PoE
+### [~] Jacobians
+#### [x] Adjoint map
+#### [ ] Singularities {#sing}
+Where the Jacobian loses rank.
+##### [ ] Rank loss
+### [ ] Body-frame PoE
+
+## [ ] Inverse kinematics
+"""
+
+
+def _ids(items: list[dict]) -> list:
+    """Nested (id, [children]) structure of a topic/subtopic list."""
+    return [(i["id"], _ids(i.get("subtopics") or [])) for i in items]
+
+
+def test_deep_headings_nest_subtopics_and_round_trip() -> None:
+    data, warnings = parse_learning_markdown(DEEP_OUTLINE, fallback_name="x")
+    assert warnings == []
+    assert _ids(data["topics"]) == [
+        (
+            "product-of-exponentials",
+            [
+                ("space-frame-poe", []),
+                ("jacobians", [("adjoint-map", []), ("sing", [("rank-loss", [])])]),
+                ("body-frame-poe", []),
+            ],
+        ),
+        ("inverse-kinematics", []),
+    ]
+    jac = data["topics"][0]["subtopics"][1]
+    assert jac["status"] == "in_progress"
+    assert jac["subtopics"][1]["summary"] == "Where the Jacobian loses rank."
+    # Only subtopics that have parts carry a subtopics list
+    assert "subtopics" not in data["topics"][0]["subtopics"][0]
+    data["updated"] = "2026-11-30"
+    LearningPath.model_validate(data)
+
+    md = export_learning_markdown(data)
+    assert "#### [ ] Singularities {#sing}" in md
+    assert "##### [ ] Rank loss" in md
+    again, _ = parse_learning_markdown(md, fallback_name="x")
+    again["updated"] = "2026-11-30"
+    assert again == data
+
+
+def test_skipped_heading_level_nests_under_the_nearest_heading_with_a_warning() -> None:
+    data, warnings = parse_learning_markdown(
+        "# P\n## [ ] Topic\n#### [ ] Deep\n### [ ] Next\n", fallback_name="x"
+    )
+    assert _ids(data["topics"]) == [("topic", [("deep", []), ("next", [])])]
+    assert warnings and "skips a level" in warnings[0]
+
+
+def test_merge_keeps_nested_subtopics_and_depends_on() -> None:
+    old, _ = parse_learning_markdown(DEEP_OUTLINE, fallback_name="x")
+    jac = old["topics"][0]["subtopics"][1]
+    jac["subtopics"][1]["depends_on"] = ["adjoint-map"]  # set on the dashboard, not in Markdown
+    jac["subtopics"][1]["subtopics"][0]["notes"] = "SVD helps"
+
+    # A shorter outline: marks a deep item done, adds one under it, leaves most out
+    new, _ = parse_learning_markdown(
+        "# Kinematics\n## [ ] Product of exponentials\n### [ ] Jacobians\n"
+        "#### [x] Singularities {#sing}\n##### [ ] SVD view\n",
+        fallback_name="x",
+    )
+    merged = merge_learning_paths(old, new)
+    assert _ids(merged["topics"]) == [
+        (
+            "product-of-exponentials",
+            [
+                (
+                    "jacobians",
+                    [("sing", [("svd-view", []), ("rank-loss", [])]), ("adjoint-map", [])],
+                ),
+                ("space-frame-poe", []),
+                ("body-frame-poe", []),
+            ],
+        ),
+        ("inverse-kinematics", []),
+    ]
+    sing = merged["topics"][0]["subtopics"][0]["subtopics"][0]
+    assert sing["status"] == "done"
+    assert sing["depends_on"] == ["adjoint-map"]
+    assert sing["subtopics"][1]["notes"] == "SVD helps"
+    merged["updated"] = "2026-11-30"
+    LearningPath.model_validate(merged)
+
+    # A YAML import that names depends_on adds to the existing links
+    yaml_new = {
+        "topics": [
+            {
+                "id": "product-of-exponentials",
+                "name": "Product of exponentials",
+                "status": "not_started",
+                "subtopics": [
+                    {
+                        "id": "body-frame-poe",
+                        "name": "Body-frame PoE",
+                        "status": "not_started",
+                        "depends_on": ["space-frame-poe"],
+                    }
+                ],
+            }
+        ]
+    }
+    merged = merge_learning_paths(old, yaml_new)
+    body = next(s for s in merged["topics"][0]["subtopics"] if s["id"] == "body-frame-poe")
+    assert body["depends_on"] == ["space-frame-poe"]
+
+
+def test_merge_never_duplicates_an_item_the_outline_moved() -> None:
+    old, _ = parse_learning_markdown(DEEP_OUTLINE, fallback_name="x")
+    # The outline moves "rank-loss" under another topic and "adjoint-map" to the top level
+    new, _ = parse_learning_markdown(
+        "# Kinematics\n## [ ] Inverse kinematics\n### [x] Rank loss\n## [x] Adjoint map\n",
+        fallback_name="x",
+    )
+    merged = merge_learning_paths(old, new)
+    # Both stay where the path has them (with the outline's progress); no id repeats
+    assert _ids(merged["topics"]) == [
+        ("inverse-kinematics", []),
+        (
+            "product-of-exponentials",
+            [
+                ("space-frame-poe", []),
+                ("jacobians", [("adjoint-map", []), ("sing", [("rank-loss", [])])]),
+                ("body-frame-poe", []),
+            ],
+        ),
+    ]
+    rank_loss = merged["topics"][1]["subtopics"][1]["subtopics"][1]["subtopics"][0]
+    assert rank_loss["status"] == "done"
+    merged["updated"] = "2026-11-30"
+    LearningPath.model_validate(merged)

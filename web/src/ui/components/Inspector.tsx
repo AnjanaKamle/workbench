@@ -1,11 +1,18 @@
 /**
  * The selected-item detail cards ("inspector") of the centre pane: one for a project component
  * (editable fields, structure controls, prerequisites / used by) and one for a learning
- * topic/subtopic (editable fields, status buttons, markdown notes).
+ * topic/subtopic at any depth (editable fields, status buttons, "+ Add part", prerequisites / used
+ * by, markdown notes).
  */
 import type React from "react";
 import ReactMarkdown from "react-markdown";
-import { useWorkbench, getItemShortDescription, pendingKeys, type Project } from "@workbench-core";
+import {
+  useWorkbench,
+  getItemShortDescription,
+  pendingKeys,
+  type LearningEntry,
+  type Project,
+} from "@workbench-core";
 import { AddItemInline, EditableField } from "./Editing";
 import { StatusNodeGlyph } from "./status";
 import { ItemStructureActions } from "./StructureControls";
@@ -27,6 +34,53 @@ function InspectorSection({
     </div>
   ) : (
     children
+  );
+}
+
+/** One end of a depends_on link, as a chip that opens the item. */
+interface DependencyChip {
+  id: string;
+  name: string;
+  status: string;
+  open: () => void;
+}
+
+/** "Prerequisites" / "Used By" chips of a project component or a learning subtopic. */
+function DependencyGrid({
+  prerequisites,
+  usedBy,
+}: {
+  prerequisites: DependencyChip[];
+  usedBy: DependencyChip[];
+}) {
+  const column = (label: string, chips: DependencyChip[], testIdPrefix: string) => (
+    <div className="inspector-section-box">
+      <span className="inspector-field-label">{label}</span>
+      {chips.length === 0 ? (
+        <span className="inspector-empty-text">None</span>
+      ) : (
+        <div className="inspector-dep-list">
+          {chips.map((d) => (
+            <button
+              key={d.id}
+              type="button"
+              className="dep-chip"
+              data-testid={`${testIdPrefix}${d.id}`}
+              onClick={d.open}
+            >
+              <StatusNodeGlyph status={d.status} />
+              <span>{d.name}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+  return (
+    <div className="inspector-deps-grid">
+      {column("Prerequisites", prerequisites, "inspector-dep-")}
+      {column("Used By", usedBy, "inspector-dep-by-")}
+    </div>
   );
 }
 
@@ -167,59 +221,20 @@ export function ComponentInspector({ project: activeProject }: { project: Projec
         </EditableField>
       </InspectorSection>
 
-      {(() => {
-        const comp = activeComponentEntry.comp;
-        const dependsOn = wb.dependenciesOf(activeProject, comp);
-        const dependedBy = wb.dependentsOf(activeProject, comp.id);
-
-        return (
-          <div className="inspector-deps-grid">
-            <div className="inspector-section-box">
-              <span className="inspector-field-label">Prerequisites</span>
-              {dependsOn.length === 0 ? (
-                <span className="inspector-empty-text">None</span>
-              ) : (
-                <div className="inspector-dep-list">
-                  {dependsOn.map((d) => (
-                    <button
-                      key={d.comp.id}
-                      type="button"
-                      className="dep-chip"
-                      data-testid={`inspector-dep-${d.comp.id}`}
-                      onClick={() => selectProject(activeProject.id, d.phase.id, d.comp.id)}
-                    >
-                      <StatusNodeGlyph status={d.comp.status || "not_started"} />
-                      <span>{d.comp.name}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="inspector-section-box">
-              <span className="inspector-field-label">Used By</span>
-              {dependedBy.length === 0 ? (
-                <span className="inspector-empty-text">None</span>
-              ) : (
-                <div className="inspector-dep-list">
-                  {dependedBy.map((d) => (
-                    <button
-                      key={d.comp.id}
-                      type="button"
-                      className="dep-chip"
-                      data-testid={`inspector-dep-by-${d.comp.id}`}
-                      onClick={() => selectProject(activeProject.id, d.phase.id, d.comp.id)}
-                    >
-                      <StatusNodeGlyph status={d.comp.status || "not_started"} />
-                      <span>{d.comp.name}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        );
-      })()}
+      <DependencyGrid
+        prerequisites={wb.dependenciesOf(activeProject, activeComponentEntry.comp).map((d) => ({
+          id: d.comp.id,
+          name: d.comp.name,
+          status: d.comp.status || "not_started",
+          open: () => selectProject(activeProject.id, d.phase.id, d.comp.id),
+        }))}
+        usedBy={wb.dependentsOf(activeProject, activeComponentEntry.comp.id).map((d) => ({
+          id: d.comp.id,
+          name: d.comp.name,
+          status: d.comp.status || "not_started",
+          open: () => selectProject(activeProject.id, d.phase.id, d.comp.id),
+        }))}
+      />
     </div>
   );
 }
@@ -231,12 +246,23 @@ export function LearningItemInspector() {
     isPending,
     activeLearningPath: activeLp,
     activeLearningItem,
+    activeLearningEntry: entry,
+    activeTopic,
     activeMarkdown: activeMd,
   } = wb;
   if (!activeLp || !activeLearningItem) return null;
   const learningItemBusy = isPending(
     pendingKeys.learningItemFields(activeLp.id, activeLearningItem.id),
   );
+  const structureBusy = isPending(pendingKeys.learningStructure(activeLp.id));
+  // Where the item sits: its topic and ancestor subtopics (like a component's phase › ancestors)
+  const crumbs = entry ? [entry.topic, ...entry.ancestors].map((a) => a.name).join(" › ") : "";
+  const chip = (e: LearningEntry): DependencyChip => ({
+    id: e.item.id,
+    name: e.item.name,
+    status: e.item.status,
+    open: () => wb.openLearningAt(activeLp.id, e.item.id),
+  });
 
   return (
     <div className="selected-item-detail-card" data-testid="inspector-panel">
@@ -244,7 +270,9 @@ export function LearningItemInspector() {
         <div className="inspector-header-left">
           <StatusNodeGlyph status={activeLearningItem.status} />
           <div>
-            <span className="inspector-field-label">Selected Study Item</span>
+            <span className="inspector-field-label">
+              Selected Study Item{crumbs ? ` · ${crumbs}` : ""}
+            </span>
             <EditableField
               id={activeLearningItem.id}
               field="name"
@@ -278,6 +306,24 @@ export function LearningItemInspector() {
             </button>
           ))}
         </div>
+      </div>
+
+      <div className="inspector-structure-row">
+        <AddItemInline
+          testId={`add-part-${activeLearningItem.id}`}
+          label={entry ? "Add part" : "Add subtopic"}
+          placeholder={entry ? "Name of the nested part" : "Subtopic name"}
+          busy={structureBusy}
+          onAdd={async (name) => {
+            const id = await wb.addLearningItem(activeLp.id, {
+              parentId: activeLearningItem.id,
+              name,
+            });
+            const topicId = entry ? entry.topic.id : activeTopic?.id;
+            if (id) wb.selectLearningPath(activeLp.id, topicId, id);
+            return id !== null;
+          }}
+        />
       </div>
 
       <EditableField
@@ -318,6 +364,13 @@ export function LearningItemInspector() {
           </div>
         </EditableField>
       </InspectorSection>
+
+      {entry && (
+        <DependencyGrid
+          prerequisites={wb.learningDependenciesOf(activeLp, entry.item).map(chip)}
+          usedBy={wb.learningDependentsOf(activeLp, entry.item.id).map(chip)}
+        />
+      )}
 
       {activeMd && (
         <div className="markdown-body" data-testid="inspector-markdown">

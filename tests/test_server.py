@@ -1282,3 +1282,84 @@ def test_learning_topics_and_subtopics_reorder(write_env) -> None:
             json=body,
         )
         assert resp.status_code == code, (item, body, resp.text)
+
+
+def _find_subtopic(nodes: list[dict], item_id: str) -> dict | None:
+    for node in nodes:
+        if node["id"] == item_id:
+            return node
+        found = _find_subtopic(node.get("subtopics") or [], item_id)
+        if found is not None:
+            return found
+    return None
+
+
+def test_learning_items_add_move_and_status_at_any_depth(write_env) -> None:
+    """POST /api/learning/{id}/items adds like project items; move/status work at any depth."""
+    client, laptop_data = write_env
+    lp_id = "demo-robotics-kinematics"
+    path = f"learning/{lp_id}/path.yaml"
+
+    resp = client.post(
+        f"/api/learning/{lp_id}/items",
+        headers=WRITE_HEADERS,
+        json={"parent_id": "singularities", "name": "Rank loss", "summary": "When J drops rank"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["item_id"] == "rank-loss"
+    assert _remote_head(laptop_data)[0] == (
+        f"edit(learning/{lp_id}/singularities): add subtopic rank-loss"
+    )
+    topics = _remote_yaml(laptop_data, path)["topics"]
+    assert _find_subtopic(topics, "singularities")["subtopics"][0]["name"] == "Rank loss"
+    snap_lp = next(p for p in resp.json()["snapshot"]["learning"] if p["id"] == lp_id)
+    assert _find_subtopic(snap_lp["topics"], "rank-loss") is not None
+
+    # A new topic at a position
+    resp = client.post(
+        f"/api/learning/{lp_id}/items",
+        headers=WRITE_HEADERS,
+        json={"parent_id": None, "name": "Dynamics", "position": 0},
+    )
+    assert resp.status_code == 200, resp.text
+    assert _remote_head(laptop_data)[0] == f"edit(learning/{lp_id}): add topic dynamics"
+    assert _remote_yaml(laptop_data, path)["topics"][0]["id"] == "dynamics"
+
+    # Reorder three levels down
+    resp = client.post(
+        f"/api/learning/{lp_id}/items/singularities/move",
+        headers=WRITE_HEADERS,
+        json={"position": 0},
+    )
+    assert resp.status_code == 200, resp.text
+    body_jac = _find_subtopic(_remote_yaml(laptop_data, path)["topics"], "body-jacobian")
+    assert [s["id"] for s in body_jac["subtopics"]] == [
+        "singularities",
+        "adjoint-map",
+        "manipulability",
+    ]
+
+    # Finishing the deepest open parts rolls up through every ancestor
+    for item in ("rank-loss", "manipulability"):
+        resp = client.post(
+            f"/api/learning/{lp_id}/items/{item}/status",
+            headers=WRITE_HEADERS,
+            json={"status": "done"},
+        )
+        assert resp.status_code == 200, resp.text
+    assert _remote_head(laptop_data)[0] == (
+        f"edit(learning/{lp_id}/manipulability): status done; body-jacobian done, "
+        "poe-kinematics done"
+    )
+
+    head = _remote_head(laptop_data)[1]
+    for body, code in [
+        ({"parent_id": "nope", "name": "X"}, 404),
+        ({"parent_id": "singularities", "name": "X", "status": "parked"}, 400),
+        ({"parent_id": "singularities", "name": "X", "id": "space-poe"}, 422),
+        ({"parent_id": "singularities"}, 400),
+        ({"parent_id": "singularities", "name": "X", "depends_on": ["space-poe"]}, 400),
+    ]:
+        resp = client.post(f"/api/learning/{lp_id}/items", headers=WRITE_HEADERS, json=body)
+        assert resp.status_code == code, (body, resp.text)
+    assert _remote_head(laptop_data)[1] == head

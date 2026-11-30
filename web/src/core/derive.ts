@@ -152,14 +152,26 @@ export function locateItemPlacement(project: Project, itemId: string): ItemPlace
   };
 }
 
+/** Entries of an index for the given ids, in that order (unknown ids are skipped). */
+function entriesFor<E>(index: Map<string, E>, ids: string[] | undefined): E[] {
+  return (ids || []).map((id) => index.get(id)).filter((x): x is E => x !== undefined);
+}
+
+/** Entries whose `depends_on` (read with `depsOf`) names `id`, in index order. */
+function entriesDependingOn<E>(
+  index: Map<string, E>,
+  id: string,
+  depsOf: (entry: E) => string[] | undefined,
+): E[] {
+  return [...index.values()].filter((entry) => (depsOf(entry) || []).includes(id));
+}
+
 /** Components this one depends on (unknown ids are skipped). */
 export function getDependencies(
   index: Map<string, ComponentEntry>,
   comp: Component,
 ): ComponentEntry[] {
-  return (comp.depends_on || [])
-    .map((id) => index.get(id))
-    .filter((x): x is ComponentEntry => Boolean(x));
+  return entriesFor(index, comp.depends_on);
 }
 
 /** Components that depend on this one ("used by"). */
@@ -167,11 +179,7 @@ export function getDependents(
   index: Map<string, ComponentEntry>,
   compId: string,
 ): ComponentEntry[] {
-  const out: ComponentEntry[] = [];
-  for (const entry of index.values()) {
-    if ((entry.comp.depends_on || []).includes(compId)) out.push(entry);
-  }
-  return out;
+  return entriesDependingOn(index, compId, (e) => e.comp.depends_on);
 }
 
 function mapInComponents(
@@ -295,20 +303,76 @@ export function findItemStatus(project: Project, itemId: string): ItemStatus | u
 
 type LearningItemStatus = Topic["status"];
 
-/** Topic or subtopic of a learning path, with the topic it belongs to. */
+// A learning path mirrors a project: topics (like phases, no depends_on) -> subtopics -> nested
+// subtopics at any depth, each subtopic with optional `depends_on` (ids anywhere in the path).
+
+/** A subtopic anywhere in a learning path, with its topic and ancestor subtopics. */
+export interface LearningEntry {
+  item: Subtopic;
+  topic: Topic;
+  /** Ancestor subtopics from the top-level one down to the direct parent (empty at top level). */
+  ancestors: Subtopic[];
+}
+
+/** Every subtopic of a learning path, at any depth, keyed by id (ids are unique across a path). */
+export function indexLearningSubtopics(lp: LearningPath): Map<string, LearningEntry> {
+  const index = new Map<string, LearningEntry>();
+  const visit = (subs: Subtopic[], topic: Topic, ancestors: Subtopic[]) => {
+    for (const item of subs) {
+      if (!index.has(item.id)) index.set(item.id, { item, topic, ancestors });
+      if (item.subtopics?.length) visit(item.subtopics, topic, [...ancestors, item]);
+    }
+  };
+  for (const topic of lp.topics || []) visit(topic.subtopics || [], topic, []);
+  return index;
+}
+
+/** Number of subtopics below a topic or subtopic, at any depth. */
+export function countLearningDescendants(node: Topic | Subtopic): number {
+  return (node.subtopics || []).reduce((n, s) => n + 1 + countLearningDescendants(s), 0);
+}
+
+/**
+ * Topic or subtopic (any depth) of a learning path, with the topic it belongs to and its ancestor
+ * subtopics (empty for a topic or a top-level subtopic).
+ */
 export function findLearningItem(
   lp: LearningPath,
   itemId: string,
-): { item: Topic | Subtopic; topic: Topic } | null {
-  for (const top of lp.topics || []) {
-    if (top.id === itemId) return { item: top, topic: top };
-    const sub = (top.subtopics || []).find((s) => s.id === itemId);
-    if (sub) return { item: sub, topic: top };
-  }
-  return null;
+): { item: Topic | Subtopic; topic: Topic; ancestors: Subtopic[] } | null {
+  const topic = (lp.topics || []).find((t) => t.id === itemId);
+  if (topic) return { item: topic, topic, ancestors: [] };
+  return indexLearningSubtopics(lp).get(itemId) ?? null;
 }
 
-/** Copy of the learning path with `fn` applied to one topic or subtopic. */
+/** Subtopics this one depends on (unknown ids are skipped). */
+export function getLearningDependencies(
+  index: Map<string, LearningEntry>,
+  sub: Subtopic,
+): LearningEntry[] {
+  return entriesFor(index, sub.depends_on);
+}
+
+/** Subtopics that depend on this one ("used by"). */
+export function getLearningDependents(
+  index: Map<string, LearningEntry>,
+  subId: string,
+): LearningEntry[] {
+  return entriesDependingOn(index, subId, (e) => e.item.depends_on);
+}
+
+function mapInSubtopics(
+  subs: Subtopic[] | undefined,
+  itemId: string,
+  fn: <T extends Topic | Subtopic>(item: T) => T,
+): Subtopic[] | undefined {
+  return subs?.map((s) => {
+    if (s.id === itemId) return fn(s);
+    return s.subtopics ? { ...s, subtopics: mapInSubtopics(s.subtopics, itemId, fn) } : s;
+  });
+}
+
+/** Copy of the learning path with `fn` applied to one topic or subtopic (any depth). */
 export function mapLearningItem(
   lp: LearningPath,
   itemId: string,
@@ -318,12 +382,12 @@ export function mapLearningItem(
     ...lp,
     topics: (lp.topics || []).map((t) => {
       if (t.id === itemId) return fn(t);
-      return { ...t, subtopics: (t.subtopics || []).map((s) => (s.id === itemId ? fn(s) : s)) };
+      return t.subtopics ? { ...t, subtopics: mapInSubtopics(t.subtopics, itemId, fn) } : t;
     }),
   };
 }
 
-/** Copy of the learning path with one topic or subtopic set to the given status. */
+/** Copy of the learning path with one topic or subtopic (any depth) set to the given status. */
 export function withLearningItemStatus(
   lp: LearningPath,
   itemId: string,
@@ -470,6 +534,8 @@ export interface DetailItem {
   status: string;
   /** Set for dependency rows: the component the row points to. */
   targetComp?: ComponentEntry;
+  /** Set for dependency rows (projects and learning paths): the id of the item the row points to. */
+  targetId?: string;
   url?: string;
 }
 
@@ -495,6 +561,7 @@ export function getComponentDetailItems(
         text: found.comp.name,
         status: found.comp.status || "not_started",
         targetComp: found,
+        targetId: found.comp.id,
       });
     }
   }
@@ -505,6 +572,7 @@ export function getComponentDetailItems(
       text: entry.comp.name,
       status: entry.comp.status || "not_started",
       targetComp: entry,
+      targetId: entry.comp.id,
     });
   }
   for (const lnk of comp.links || []) {
@@ -532,8 +600,15 @@ export function getComponentDetailItems(
   return items;
 }
 
-/** Study rows of a learning subtopic: markdown bullet points, else its summary. */
-export function getLearningSubtopicItems(sub: Subtopic, markdownText: string): DetailItem[] {
+/**
+ * Study rows of a learning subtopic: markdown bullet points, then its prerequisites and the
+ * subtopics that depend on it (when `allSubs` is given), else its summary.
+ */
+export function getLearningSubtopicItems(
+  sub: Subtopic,
+  markdownText: string,
+  allSubs?: Map<string, LearningEntry>,
+): DetailItem[] {
   const items: DetailItem[] = [];
   if (markdownText) {
     markdownText
@@ -549,6 +624,26 @@ export function getLearningSubtopicItems(sub: Subtopic, markdownText: string): D
           status: sub.status,
         });
       });
+  }
+  if (allSubs) {
+    for (const dep of getLearningDependencies(allSubs, sub)) {
+      items.push({
+        id: `${sub.id}-dep-${dep.item.id}`,
+        kindLabel: "Prerequisite",
+        text: dep.item.name,
+        status: dep.item.status,
+        targetId: dep.item.id,
+      });
+    }
+    for (const entry of getLearningDependents(allSubs, sub.id)) {
+      items.push({
+        id: `${sub.id}-usedby-${entry.item.id}`,
+        kindLabel: "Downstream Consumer",
+        text: entry.item.name,
+        status: entry.item.status,
+        targetId: entry.item.id,
+      });
+    }
   }
   if (items.length === 0) {
     const desc = getItemShortDescription(sub);
@@ -659,12 +754,21 @@ export function projectTree(project: Project, childProjects?: Map<string, Projec
   }));
 }
 
-/** A learning path as a tree: topics -> subtopics. */
+function subtopicItems(subs: Subtopic[]): TreeItem[] {
+  return subs.map((s) => ({
+    id: s.id,
+    name: s.name,
+    status: s.status,
+    children: s.subtopics?.length ? subtopicItems(s.subtopics) : undefined,
+  }));
+}
+
+/** A learning path as a tree: topics -> subtopics -> nested subtopics (any depth). */
 export function learningTree(lp: LearningPath): TreeGroup[] {
   return (lp.topics || []).map((t) => ({
     id: t.id,
     name: t.name,
     status: t.status,
-    children: (t.subtopics || []).map((s) => ({ id: s.id, name: s.name, status: s.status })),
+    children: subtopicItems(t.subtopics || []),
   }));
 }

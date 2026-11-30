@@ -1,7 +1,7 @@
 """Restricted agent API for the claude.ai connector, served on the agent socket (agent_socket.py).
 
 The connector may read the dashboard and make a few kinds of edits, nothing else: item status,
-item notes/summary, adding a phase/topic or component, and filing a suggestion in a project's
+item notes/summary, adding a phase/topic or component (or a learning topic or subtopic), and filing a suggestion in a project's
 inbox. Every write goes through the dashboard's own write functions (validation, privacy scan,
 semantic diff, commit and push) and is committed as `web(<scope>): <summary>`. There is no
 delete, move, parent link, project/learning-path status or fields, or Today's Work here; any
@@ -27,6 +27,7 @@ from workbench.server.http_checks import (
 from workbench.server.sync import ServerState
 from workbench.server.writes import (
     WriteError,
+    add_learning_item,
     add_project_item,
     add_suggestion,
     update_learning_item_fields,
@@ -159,6 +160,12 @@ def create_agent_app(state: ServerState) -> FastAPI:
         snapshot = await _call_write(
             update_learning_item_status, state, path_id, item_id, body["status"]
         )
+        return _ok(snapshot, item_id=item_id)
+
+    @app.post(f"{PREFIX}/learning/{{path_id}}/items")
+    async def post_learning_item_add(path_id: str, request: Request) -> dict[str, Any]:
+        body = await _write_body(request, ADD_ITEM_KEYS, required=("name",))
+        snapshot, item_id = await _call_write(add_learning_item, state, path_id, body)
         return _ok(snapshot, item_id=item_id)
 
     @app.post(f"{PREFIX}/learning/{{path_id}}/items/{{item_id}}/fields")

@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 import pytest
+import typer
 from typer.testing import CliRunner
 
 from workbench import commitmsg
@@ -305,6 +306,171 @@ def test_focus_command(demo: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert runner.invoke(app, ["focus", "--set", WS, "--clear"]).exit_code == 1
     assert _invoke(["focus", "--clear"]).output.strip() == "Focus cleared."
     assert _invoke(["focus"]).output.strip() == "No focus set for this repo."
+
+
+# ---------------------------------------------------------------------------
+# Learning paths: the same set / add / show, at any depth
+# ---------------------------------------------------------------------------
+
+RK = "demo-robotics-kinematics"
+
+
+def _remote_learning(data: Path, path_id: str) -> dict:
+    run_git(["fetch", "origin", "main"], cwd=data)
+    text = run_git(["show", f"origin/main:learning/{path_id}/path.yaml"], cwd=data).stdout
+    return to_plain_python(load_yaml_str_roundtrip(text))
+
+
+def _find_sub(nodes: list[dict], item_id: str) -> dict | None:
+    for node in nodes:
+        if node["id"] == item_id:
+            return node
+        found = _find_sub(node.get("subtopics") or [], item_id)
+        if found is not None:
+            return found
+    return None
+
+
+def test_show_learning_path_brief_and_item(demo: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(demo["ws_repo"])
+    full = _invoke(["show", "--id", RK]).output
+    assert full == (demo["data"] / "learning" / RK / "path.yaml").read_text(encoding="utf-8")
+
+    brief = _invoke(["show", "--id", RK, "--brief"]).output.splitlines()
+    assert brief[0] == f"[learning] {RK}  active  Modern Robotics & Rigid-Body Kinematics"
+    assert "  poe-kinematics  in_progress  Product of Exponentials Formula" in brief
+    i = brief.index("    body-jacobian  in_progress  Space & Body Manipulator Jacobians")
+    assert brief[i + 1 : i + 4] == [
+        "      adjoint-map  done  Adjoint Map Between Frames",
+        "      manipulability  in_progress  Manipulability Ellipsoids",
+        "      singularities  not_started  Kinematic Singularities",
+    ]
+
+    sub = _invoke(["show", "--id", RK, "--item", "body-jacobian", "--brief"]).output.splitlines()
+    assert sub[0] == "body-jacobian  in_progress  Space & Body Manipulator Jacobians"
+    assert sub[1] == "  adjoint-map  done  Adjoint Map Between Frames"
+
+    node = to_plain_python(
+        load_yaml_str_roundtrip(_invoke(["show", "--id", RK, "--item", "singularities"]).output)
+    )
+    assert (node["id"], node["depends_on"]) == ("singularities", ["manipulability"])
+
+    missing = runner.invoke(app, ["show", "--id", RK, "--item", "nope"])
+    assert missing.exit_code == 1 and f"not found in learning path '{RK}'" in missing.output
+    unknown = _invoke(["show", "--id", "no-such-thing"]).output
+    assert "no project or learning path 'no-such-thing'" in unknown
+
+
+def test_set_and_add_on_a_learning_path_at_any_depth(
+    demo: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = demo["data"]
+    monkeypatch.chdir(demo["ws_repo"])
+
+    res = _invoke(["set", RK, "manipulability", "--status", "done", "--notes", "SVD clicked"])
+    sha = _remote_sha(data)
+    assert res.output.strip() == f"Updated {RK}/manipulability: status done, notes ({sha[:8]})"
+    assert _remote_subjects(data) == [f"update(learning/{RK}/manipulability): status done, notes"]
+    assert _invoke(["focus"]).output.strip() == f"Focus: {RK}/manipulability"
+
+    # Finishing the last open part rolls up through every ancestor
+    res = _invoke(["set", RK, "singularities", "--status", "done"])
+    assert res.output.startswith(
+        f"Updated {RK}/singularities: status done; body-jacobian done, poe-kinematics done ("
+    )
+    path = _remote_learning(data, RK)
+    poe = next(t for t in path["topics"] if t["id"] == "poe-kinematics")
+    assert poe["status"] == "done"
+    assert _find_sub(path["topics"], "manipulability")["notes"] == "SVD clicked"
+
+    # Add three levels down, with a dependency; the open part reopens its parents
+    res = _invoke(
+        [
+            "add",
+            RK,
+            "--under",
+            "singularities",
+            "--name",
+            "Rank loss",
+            "--summary",
+            "When J drops rank",
+            "--depends-on",
+            "adjoint-map",
+        ]
+    )
+    sha = _remote_sha(data)
+    # (stderr warns that the reopened parents' statuses moved backwards)
+    assert res.stdout.strip() == f"Added {RK}/rank-loss under singularities ({sha[:8]})"
+    assert _remote_subjects(data) == [f"update(learning/{RK}/singularities): add rank-loss"]
+    path = _remote_learning(data, RK)
+    assert _find_sub(path["topics"], "singularities")["subtopics"] == [
+        {
+            "id": "rank-loss",
+            "name": "Rank loss",
+            "status": "not_started",
+            "summary": "When J drops rank",
+            "depends_on": ["adjoint-map"],
+        }
+    ]
+    assert _find_sub(path["topics"], "body-jacobian")["status"] == "in_progress"
+    assert _invoke(["focus"]).output.strip() == f"Focus: {RK}/singularities"
+
+    # depends_on replaced and cleared; text fields at depth
+    _invoke(["set", RK, "rank-loss", "--depends-on", "manipulability", "--name", "Rank deficiency"])
+    node = _find_sub(_remote_learning(data, RK)["topics"], "rank-loss")
+    assert (node["name"], node["depends_on"]) == ("Rank deficiency", ["manipulability"])
+    _invoke(["set", RK, "rank-loss", "--depends-on", ""])
+    assert "depends_on" not in _find_sub(_remote_learning(data, RK)["topics"], "rank-loss")
+    assert _remote_subjects(data) == [f"update(learning/{RK}/rank-loss): clear depends_on"]
+
+    # No --under: a new topic
+    res = _invoke(["add", RK, "--name", "Dynamics", "--status", "in_progress"])
+    assert f"Added {RK}/dynamics as a new topic" in res.output
+    assert _remote_learning(data, RK)["topics"][-1]["id"] == "dynamics"
+    assert _remote_subjects(data) == [f"update(learning/{RK}): add topic dynamics"]
+
+    head = _remote_sha(data)
+    for args, expected in (
+        (["set", RK, "rank-loss", "--status", "parked"], "no parked"),
+        (["add", RK, "--under", "dynamics", "--name", "X", "--status", "parked"], "no parked"),
+        (["set", RK, "poe-kinematics", "--depends-on", "space-poe"], "only be set on subtopics"),
+        (["set", RK, "rank-loss", "--depends-on", "rank-loss"], "itself"),
+        (["set", RK, "rank-loss", "--depends-on", "nope"], f"workbench show --id {RK} --brief"),
+        (["set", RK, "nope", "--status", "done"], f"workbench show --id {RK} --brief"),
+        (["add", RK, "--under", "nope", "--name", "X"], "not found in learning path"),
+        (["add", RK, "--under", "dynamics", "--name", "X", "--id", "space-poe"], "already used"),
+        (["set", "no-such-thing", "x", "--status", "done"], "no project or learning path"),
+    ):
+        bad = runner.invoke(app, args)
+        assert bad.exit_code == 1 and expected in bad.output, (args, bad.output)
+    assert _remote_sha(data) == head  # nothing pushed
+    work = demo["home"] / ".workbench" / "work"
+    assert not work.exists() or not any(work.iterdir())
+
+
+def test_an_id_used_by_a_project_and_a_learning_path_is_refused(tmp_path: Path) -> None:
+    from workbench.cli._common import entity_file
+
+    (tmp_path / "projects" / "x").mkdir(parents=True)
+    (tmp_path / "projects" / "x" / "project.yaml").write_text("id: x\n", encoding="utf-8")
+    assert entity_file(tmp_path, "x") == ("project", tmp_path / "projects" / "x" / "project.yaml")
+    (tmp_path / "learning" / "x").mkdir(parents=True)
+    (tmp_path / "learning" / "x" / "path.yaml").write_text("id: x\n", encoding="utf-8")
+    with pytest.raises(typer.Exit):
+        entity_file(tmp_path, "x")
+    assert entity_file(tmp_path, "y") is None
+
+
+def test_new_refuses_an_id_the_other_kind_already_uses(
+    demo: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(demo["ws_repo"])
+    head = _remote_sha(demo["data"])
+    res = runner.invoke(app, ["new", "Demo Robotics Kinematics"])
+    assert res.exit_code == 1 and "learning path with id" in res.output
+    res = runner.invoke(app, ["new", "Demo Weather Station", "--learning"])
+    assert res.exit_code == 1 and "project with id" in res.output
+    assert _remote_sha(demo["data"]) == head
 
 
 # ---------------------------------------------------------------------------

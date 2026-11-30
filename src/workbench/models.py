@@ -114,6 +114,39 @@ def iter_components(items: list[Component]):
         yield from iter_components(comp.components)
 
 
+def _check_dependency_graph(adj: dict[str, list[str]], known: set[str], kind: str) -> None:
+    """Every depends_on id exists, is not the item itself, and the links form no cycle."""
+    for item_id, deps in adj.items():
+        for dep in deps:
+            if dep == item_id:
+                raise ValueError(f"{kind} '{item_id}' cannot depend on itself (self-reference)")
+            if dep not in known:
+                raise ValueError(f"{kind} '{item_id}' depends on unknown {kind.lower()} '{dep}'")
+
+    # Cycle detection using DFS with path reporting
+    visited: set[str] = set()
+    in_stack: dict[str, int] = {}
+    stack: list[str] = []
+
+    def dfs(node: str) -> None:
+        visited.add(node)
+        in_stack[node] = len(stack)
+        stack.append(node)
+        for neighbor in adj.get(node, []):
+            if neighbor not in visited:
+                dfs(neighbor)
+            elif neighbor in in_stack:
+                idx = in_stack[neighbor]
+                cycle_path = " -> ".join(stack[idx:] + [neighbor])
+                raise ValueError(f"Dependency cycle detected: {cycle_path}")
+        stack.pop()
+        del in_stack[node]
+
+    for item_id in adj:
+        if item_id not in visited:
+            dfs(item_id)
+
+
 class Phase(StrictModel):
     id: SlugId
     name: ShortName
@@ -185,45 +218,15 @@ class Project(StrictModel):
                 raise ValueError(f"Duplicate component id: '{comp.id}'")
             component_ids.add(comp.id)
 
-        adj: dict[str, list[str]] = {}
-        for comp in all_comps:
-            adj[comp.id] = list(comp.depends_on)
-            for dep in comp.depends_on:
-                if dep == comp.id:
-                    raise ValueError(
-                        f"Component '{comp.id}' cannot depend on itself (self-reference)"
-                    )
-                if dep not in component_ids:
-                    raise ValueError(f"Component '{comp.id}' depends on unknown component '{dep}'")
+        _check_dependency_graph(
+            {comp.id: list(comp.depends_on) for comp in all_comps}, component_ids, "Component"
+        )
 
         suggestion_ids: set[str] = set()
         for sug in self.suggestions:
             if sug.id in suggestion_ids:
                 raise ValueError(f"Duplicate suggestion id: '{sug.id}'")
             suggestion_ids.add(sug.id)
-
-        # Cycle detection using DFS with path reporting
-        visited: set[str] = set()
-        in_stack: dict[str, int] = {}
-        stack: list[str] = []
-
-        def dfs(node: str) -> None:
-            visited.add(node)
-            in_stack[node] = len(stack)
-            stack.append(node)
-            for neighbor in adj.get(node, []):
-                if neighbor not in visited:
-                    dfs(neighbor)
-                elif neighbor in in_stack:
-                    idx = in_stack[neighbor]
-                    cycle_path = " -> ".join(stack[idx:] + [neighbor])
-                    raise ValueError(f"Dependency cycle detected: {cycle_path}")
-            stack.pop()
-            del in_stack[node]
-
-        for cid in adj:
-            if cid not in visited:
-                dfs(cid)
 
         return self
 
@@ -235,7 +238,18 @@ class Subtopic(StrictModel):
     summary: SummaryStr = ""
     description: DescriptionStr = ""
     notes: NotesStr = ""
+    # Other subtopics (any depth, same path) to study first, like a component's depends_on
+    depends_on: list[SlugId] = Field(default_factory=list)
     references: list[Link] = Field(default_factory=list)
+    # Subtopics nest to any depth; ids stay unique across the whole path
+    subtopics: list[Subtopic] = Field(default_factory=list)
+
+
+def iter_subtopics(items: list[Subtopic]):
+    """Yield every subtopic in items and all of its nested subtopics, depth first."""
+    for sub in items:
+        yield sub
+        yield from iter_subtopics(sub.subtopics)
 
 
 class Topic(StrictModel):
@@ -261,17 +275,24 @@ class LearningPath(StrictModel):
     related_projects: list[SlugId] = Field(default_factory=list)
     topics: list[Topic] = Field(default_factory=list)
 
+    def all_subtopics(self) -> list[Subtopic]:
+        """Every subtopic of every topic, any depth, depth first."""
+        out: list[Subtopic] = []
+        for topic in self.topics:
+            out.extend(iter_subtopics(topic.subtopics))
+        return out
+
     @model_validator(mode="after")
     def validate_unique_ids(self) -> LearningPath:
         seen: set[str] = set()
-        for topic in self.topics:
-            if topic.id in seen:
-                raise ValueError(f"Duplicate topic/subtopic id: '{topic.id}'")
-            seen.add(topic.id)
-            for sub in topic.subtopics:
-                if sub.id in seen:
-                    raise ValueError(f"Duplicate topic/subtopic id: '{sub.id}'")
-                seen.add(sub.id)
+        for item_id in [t.id for t in self.topics] + [s.id for s in self.all_subtopics()]:
+            if item_id in seen:
+                raise ValueError(f"Duplicate topic/subtopic id: '{item_id}'")
+            seen.add(item_id)
+        subs = self.all_subtopics()
+        _check_dependency_graph(
+            {sub.id: list(sub.depends_on) for sub in subs}, {sub.id for sub in subs}, "Subtopic"
+        )
         return self
 
 

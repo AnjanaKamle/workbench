@@ -37,7 +37,26 @@ topics:
         name: Space & Body Manipulator Jacobians
         status: in_progress
         summary: Adjoint transformations, velocity ellipsoids, and kinematic singularities.
+        depends_on: [space-poe]
         references: []
+        subtopics:
+          - id: adjoint-map
+            name: Adjoint Map Between Frames
+            status: done
+            summary: Converting twists and Jacobian columns between the space and body frames.
+            references: []
+          - id: manipulability
+            name: Manipulability Ellipsoids
+            status: in_progress
+            summary: Singular values of the Jacobian as a measure of how freely the arm can move.
+            depends_on: [adjoint-map]
+            references: []
+          - id: singularities
+            name: Kinematic Singularities
+            status: not_started
+            summary: Configurations where the Jacobian loses rank and some twists become unreachable.
+            depends_on: [manipulability]
+            references: []
   - id: numerical-ik
     name: Numerical Inverse Kinematics
     status: not_started
@@ -48,4 +67,5 @@ topics:
         name: Body-Frame Error Twist Convergence
         status: not_started
         summary: Driving spatial configuration error to zero with joint limit clamping.
+        depends_on: [body-jacobian]
         references: []

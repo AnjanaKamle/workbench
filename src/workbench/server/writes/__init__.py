@@ -27,6 +27,7 @@ from workbench.server.writes.fields import (
     update_project_status,
 )
 from workbench.server.writes.structure import (
+    add_learning_item,
     add_project_item,
     delete_project_item,
     move_learning_item,
@@ -45,6 +46,7 @@ __all__ = [
     "LearningWriteError",
     "WriteError",
     "WriteKind",
+    "add_learning_item",
     "add_project_item",
     "add_suggestion",
     "delete_project_item",

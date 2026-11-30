@@ -374,3 +374,54 @@ def test_no_socket_when_not_configured(tmp_path: Path, monkeypatch: pytest.Monke
         # The agent routes are never part of the dashboard app itself
         assert dashboard.get("/agent/v1/index", headers={"X-Workbench": "1"}).status_code == 404
     assert not any(state.state_dir.rglob("*.sock"))
+
+
+def test_learning_items_at_any_depth(agent_env) -> None:
+    """The connector adds learning topics/subtopics like project items and edits deep ones."""
+    client, laptop_data = agent_env
+    lp = "/agent/v1/learning/demo-robotics-kinematics"
+    rk = "learning/demo-robotics-kinematics/path.yaml"
+
+    body = _assert_ok(
+        _post(client, f"{lp}/items", {"parent_id": "singularities", "name": "Rank loss"}),
+        laptop_data,
+        "web(learning/demo-robotics-kinematics/singularities): add subtopic rank-loss",
+    )
+    assert body["item_id"] == "rank-loss"
+    _assert_ok(
+        _post(client, f"{lp}/items", {"parent_id": None, "name": "Dynamics"}),
+        laptop_data,
+        "web(learning/demo-robotics-kinematics): add topic dynamics",
+    )
+    _assert_ok(
+        _post(client, f"{lp}/items/rank-loss/fields", {"notes": "SVD view helps"}),
+        laptop_data,
+        "web(learning/demo-robotics-kinematics/rank-loss): notes",
+    )
+    _assert_ok(
+        _post(client, f"{lp}/items/rank-loss/status", {"status": "done"}),
+        laptop_data,
+        "web(learning/demo-robotics-kinematics/rank-loss): status done; singularities done",
+    )
+    topics = _remote_yaml(laptop_data, rk)["topics"]
+    poe = next(t for t in topics if t["id"] == "poe-kinematics")
+    jac = next(s for s in poe["subtopics"] if s["id"] == "body-jacobian")
+    sing = next(s for s in jac["subtopics"] if s["id"] == "singularities")
+    assert sing["status"] == "done"
+    assert sing["subtopics"][0]["notes"] == "SVD view helps"
+    assert topics[-1]["id"] == "dynamics"
+
+    # The deep outline is what the connector reads
+    path = client.get(lp, headers={"X-Workbench": "1"}).json()
+    jac = next(s for s in path["topics"][1]["subtopics"] if s["id"] == "body-jacobian")
+    assert jac["depends_on"] == ["space-poe"]
+
+    _, head = _remote_head(laptop_data)
+    for url, body, code in [
+        (f"{lp}/items", {"parent_id": "singularities", "name": "X", "status": "parked"}, 400),
+        (f"{lp}/items", {"parent_id": "singularities", "name": "X", "id": "x"}, 400),
+        (f"{lp}/items", {"parent_id": "nope", "name": "X"}, 404),
+    ]:
+        resp = _post(client, url, body)
+        assert resp.status_code == code, (url, body, resp.text)
+    assert _remote_head(laptop_data)[1] == head

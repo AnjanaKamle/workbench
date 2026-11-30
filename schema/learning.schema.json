@@ -26,6 +26,16 @@
     "Subtopic": {
       "additionalProperties": false,
       "properties": {
+        "depends_on": {
+          "items": {
+            "maxLength": 48,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+            "type": "string"
+          },
+          "title": "Depends On",
+          "type": "array"
+        },
         "description": {
           "default": "",
           "maxLength": 500,
@@ -66,6 +76,13 @@
           ],
           "title": "Status",
           "type": "string"
+        },
+        "subtopics": {
+          "items": {
+            "$ref": "#/$defs/Subtopic"
+          },
+          "title": "Subtopics",
+          "type": "array"
         },
         "summary": {
           "default": "",

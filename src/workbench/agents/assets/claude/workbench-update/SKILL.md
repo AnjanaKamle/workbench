@@ -24,6 +24,11 @@ workbench show --id <project> --item <item-id>  # just that item and its parts
 
 Inside a project's repo `--id` can be left out. Use the ids exactly as printed.
 
+Learning paths work the same way: put the learning path id where a project id goes
+(`workbench show --id <path> --brief`, `workbench set <path> <item-id> ...`,
+`workbench add <path> --under <item-id> ...`). Topics hold subtopics to any depth, `--depends-on`
+links subtopics, and learning statuses are `not_started`, `in_progress` and `done` only.
+
 ## 2. Record what changed
 
 Pick the smallest command that says it:

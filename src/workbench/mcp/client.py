@@ -184,3 +184,20 @@ class AgentClient:
             f"/learning/{_slug(path_id, 'learning path id')}/items/{_slug(item_id, 'item id')}/fields",
             body,
         )
+
+    def add_learning_item(
+        self,
+        path_id: str,
+        name: str,
+        parent_id: str | None,
+        summary: str | None,
+        status: str,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "parent_id": _slug(parent_id, "parent id") if parent_id is not None else None,
+            "name": name,
+            "status": status,
+        }
+        if summary:
+            body["summary"] = summary
+        return self._request("POST", f"/learning/{_slug(path_id, 'learning path id')}/items", body)
