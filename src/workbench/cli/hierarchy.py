@@ -109,6 +109,20 @@ def _write_new_entry(
     under: str | None,
 ) -> Path:
     """Write a fresh project/learning YAML into wt_dir and validate it; Exit(1) on any problem."""
+    # `workbench set/add/show --id` take a bare id, so a project and a learning path never share one
+    other = (
+        wt_dir / "projects" / item_id / "project.yaml"
+        if learning
+        else wt_dir / "learning" / item_id / "path.yaml"
+    )
+    if other.exists():
+        other_kind = "project" if learning else "learning path"
+        typer.echo(
+            f"Error: a {other_kind} with id '{item_id}' already exists; "
+            "projects and learning paths need different ids.",
+            err=True,
+        )
+        raise typer.Exit(code=1)
     if parent is not None:
         link_error = _parent_link_error(_load_valid_projects(wt_dir), item_id, parent, under)
         if link_error:

@@ -21,6 +21,7 @@ from workbench.models import (
     SLUG_PATTERN,
     Component,
     LearningItemStatus,
+    LearningPath,
     Phase,
     PhaseStatus,
     Project,
@@ -127,7 +128,10 @@ class Location:
         return next(i for i, n in enumerate(self.seq) if n is self.node)
 
 
-def _locate_in(owner: Any, keys: tuple[str, ...], item_id: str) -> Location | None:
+def _locate_in(
+    owner: Any, keys: tuple[str, ...], item_id: str, nested: tuple[str, ...] = ("components",)
+) -> Location | None:
+    """Find item_id in owner's `keys` lists, then (recursively) in each node's `nested` lists."""
     for key in keys:
         seq = owner.get(key)
         if not isinstance(seq, list):
@@ -137,7 +141,7 @@ def _locate_in(owner: Any, keys: tuple[str, ...], item_id: str) -> Location | No
                 continue
             if node.get("id") == item_id:
                 return Location(node, seq, key, owner, is_group=False)
-            found = _locate_in(node, ("components",), item_id)
+            found = _locate_in(node, nested, item_id, nested)
             if found is not None:
                 return found
     return None
@@ -166,14 +170,35 @@ def require_project_item(doc: Any, project_id: str, item_id: str) -> Location:
     return loc
 
 
-def find_learning_item(doc: Any, item_id: str) -> Any | None:
+def locate_learning_item(doc: Any, item_id: str) -> Location | None:
+    """Find a topic (is_group) or a subtopic at any depth of a learning path."""
+    seq = doc.get("topics")
+    if isinstance(seq, list):
+        for node in seq:
+            if hasattr(node, "get") and node.get("id") == item_id:
+                return Location(node, seq, "topics", doc, is_group=True)
     for topic in children(doc, ("topics",)):
-        if topic.get("id") == item_id:
-            return topic
-        for sub in children(topic, ("subtopics",)):
-            if sub.get("id") == item_id:
-                return sub
+        found = _locate_in(topic, ("subtopics",), item_id, nested=("subtopics",))
+        if found is not None:
+            return found
     return None
+
+
+def find_learning_item(doc: Any, item_id: str) -> Any | None:
+    loc = locate_learning_item(doc, item_id)
+    return None if loc is None else loc.node
+
+
+def iter_learning_subtopics(doc: Any) -> Iterator[Any]:
+    """Every subtopic node (any depth) under the learning path's topics."""
+
+    def walk(nodes: list[Any]) -> Iterator[Any]:
+        for node in nodes:
+            yield node
+            yield from walk(children(node, ("subtopics",)))
+
+    for topic in children(doc, ("topics",)):
+        yield from walk(children(topic, ("subtopics",)))
 
 
 def iter_component_nodes(doc: Any) -> Iterator[Any]:
@@ -229,14 +254,23 @@ def _follow_parts(node: Any, part_keys: tuple[str, ...], model: type) -> str | N
     return new
 
 
-def _path_to(node: Any, part_keys: tuple[str, ...], item_id: str) -> list[_Step] | None:
-    """The ancestors of `item_id` below `node` (outermost first), or None when it is not there."""
+def _path_to(
+    node: Any,
+    part_keys: tuple[str, ...],
+    item_id: str,
+    nested: tuple[str, ...] = ("components",),
+    model: type = Component,
+) -> list[_Step] | None:
+    """The ancestors of `item_id` below `node` (outermost first), or None when it is not there.
+
+    Parts below the first level are found in `nested` lists and described by `model`.
+    """
     for part in children(node, part_keys):
         if part.get("id") == item_id:
             return []
-        below = _path_to(part, ("components",), item_id)
+        below = _path_to(part, nested, item_id, nested, model)
         if below is not None:
-            return [(part, ("components",), Component), *below]
+            return [(part, nested, model), *below]
     return None
 
 
@@ -275,12 +309,20 @@ def roll_up_project_from(doc: Any, item_id: str) -> RollUp:
     return _roll_up([*_project_ancestors(doc, item_id), step])
 
 
-def roll_up_learning(doc: Any, item_id: str) -> RollUp:
-    """Bring a subtopic's topic in line with its subtopics (topics have no parent to update)."""
+def _learning_ancestors(doc: Any, item_id: str) -> list[_Step]:
     for topic in children(doc, ("topics",)):
-        if any(sub.get("id") == item_id for sub in children(topic, ("subtopics",))):
-            return _roll_up([(topic, ("subtopics",), Topic)])
+        if topic.get("id") == item_id:
+            return []
+        below = _path_to(topic, ("subtopics",), item_id, ("subtopics",), Subtopic)
+        if below is not None:
+            return [(topic, ("subtopics",), Topic), *below]
     return []
+
+
+def roll_up_learning(doc: Any, item_id: str) -> RollUp:
+    """Bring the statuses of a subtopic's ancestors (subtopics, then its topic) in line with
+    their parts, nearest first, like roll_up_project. Topics have no parent to update."""
+    return _roll_up(_learning_ancestors(doc, item_id))
 
 
 def describe_roll_up(changes: RollUp) -> str:
@@ -336,12 +378,12 @@ def apply_text_fields(node: Any, fields: dict[str, Any], order: list[str]) -> No
             set_key(node, key, yaml_text(value), order)
 
 
-def child_list(node: Any, order: list[str]) -> Any:
-    """The node's `components` list, created in model field order if missing."""
-    seq = node.get("components")
+def child_list(node: Any, order: list[str], key: str = "components") -> Any:
+    """The node's `components` (or other child) list, created in model field order if missing."""
+    seq = node.get(key)
     if not isinstance(seq, list):
         seq = CommentedSeq()
-        set_key(node, "components", seq, order)
+        set_key(node, key, seq, order)
     return seq
 
 
@@ -590,45 +632,143 @@ def dismiss_suggestion(doc: Any, project_id: str, suggestion_id: str) -> None:
 
 
 def require_learning_item(doc: Any, path_id: str, item_id: str) -> Any:
-    item = find_learning_item(doc, item_id)
-    if item is None:
+    return require_learning_location(doc, path_id, item_id).node
+
+
+def require_learning_location(doc: Any, path_id: str, item_id: str) -> Location:
+    loc = locate_learning_item(doc, item_id)
+    if loc is None:
         raise EditError(f"Item '{item_id}' not found in learning path '{path_id}'", status_code=404)
-    return item
+    return loc
 
 
 def set_learning_item_status(doc: Any, path_id: str, item_id: str, status: str) -> RollUp:
-    """Set a topic's or subtopic's status; a subtopic's topic then follows its subtopics."""
+    """Set a topic's or subtopic's (any depth) status; its ancestors then follow their parts."""
     status = require_status(status, LEARNING_ITEM_STATUSES)
     require_learning_item(doc, path_id, item_id)["status"] = status
     return roll_up_learning(doc, item_id)
 
 
 def move_learning_item(doc: Any, path_id: str, item_id: str, position: int) -> None:
-    """Reorder a topic among the path's topics, or a subtopic among its topic's subtopics.
+    """Reorder a topic among the path's topics, or a subtopic (any depth) among its siblings.
 
     The order of topics is the order they are studied in (the dashboard numbers them).
     """
     position = require_position(position)
-    seq: Any = doc.get("topics")
-    if not any(hasattr(t, "get") and t.get("id") == item_id for t in seq or []):
-        seq = next(
-            (
-                topic.get("subtopics")
-                for topic in children(doc, ("topics",))
-                if any(sub.get("id") == item_id for sub in children(topic, ("subtopics",)))
-            ),
-            None,
-        )
-    if not isinstance(seq, list):
-        raise EditError(f"Item '{item_id}' not found in learning path '{path_id}'", status_code=404)
-    index = next(
-        i for i, node in enumerate(seq) if hasattr(node, "get") and node.get("id") == item_id
-    )
-    check_position(position, len(seq) - 1)
-    seq.insert(position, seq.pop(index))
+    loc = require_learning_location(doc, path_id, item_id)
+    check_position(position, len(loc.seq) - 1)
+    loc.seq.insert(position, loc.seq.pop(loc.index))
 
 
 def set_learning_item_fields(doc: Any, path_id: str, item_id: str, fields: dict[str, Any]) -> None:
-    is_topic = any(t.get("id") == item_id for t in children(doc, ("topics",)))
-    item = require_learning_item(doc, path_id, item_id)
-    apply_text_fields(item, fields, field_order(Topic if is_topic else Subtopic))
+    """Write text fields (name/summary/notes/description) of a topic or a subtopic at any depth."""
+    loc = require_learning_location(doc, path_id, item_id)
+    apply_text_fields(loc.node, fields, field_order(Topic if loc.is_group else Subtopic))
+
+
+def _check_learning_dependencies(
+    doc: Any, path_id: str, item_id: str | None, deps: list[str]
+) -> list[str]:
+    """Dependencies must be other existing subtopics (any depth) of the same path, without repeats."""
+    known = {str(s.get("id")) for s in iter_learning_subtopics(doc) if s.get("id") is not None}
+    out: list[str] = []
+    for dep in deps:
+        require_slug(dep, "depends_on id")
+        if dep == item_id:
+            raise EditError(f"'{item_id}' cannot depend on itself", status_code=400)
+        if dep not in known:
+            raise EditError(
+                f"depends_on '{dep}' is not a subtopic of learning path '{path_id}'",
+                status_code=404,
+            )
+        if dep not in out:
+            out.append(dep)
+    return out
+
+
+def set_learning_item_dependencies(doc: Any, path_id: str, item_id: str, deps: list[str]) -> None:
+    """Replace a subtopic's depends_on list (an empty list removes it). Topics have none."""
+    loc = require_learning_location(doc, path_id, item_id)
+    if loc.is_group:
+        raise EditError("depends_on can only be set on subtopics, not topics", 400)
+    deps = _check_learning_dependencies(doc, path_id, item_id, deps)
+    if deps:
+        seq = CommentedSeq(deps)
+        seq.fa.set_flow_style()
+        set_key(loc.node, "depends_on", seq, field_order(Subtopic))
+    elif "depends_on" in loc.node:
+        del loc.node["depends_on"]
+
+
+def add_learning_item(
+    doc: Any,
+    path_id: str,
+    *,
+    parent_id: str | None,
+    name: str,
+    item_id: str | None = None,
+    status: str = "not_started",
+    summary: str = "",
+    notes: str = "",
+    position: int | None = None,
+    depends_on: list[str] | None = None,
+) -> tuple[str, str]:
+    """Add a topic (parent_id None) or a subtopic under a topic/subtopic at any depth.
+
+    Mirrors add_project_item: the id is `item_id` if given (must be unused), else a unique slug of
+    the name. Returns (new id, label) where label is "topic" or "subtopic".
+    """
+    if parent_id is not None:
+        require_slug(parent_id, "parent_id")
+    if not isinstance(name, str) or not name.strip():
+        raise EditError("'name' is required and must be a non-empty string", status_code=400)
+    if item_id is not None:
+        require_slug(item_id, "id")
+    status = require_status(status, LEARNING_ITEM_STATUSES)
+    if position is not None:
+        position = require_position(position)
+    if depends_on and parent_id is None:
+        raise EditError("depends_on can only be set on subtopics, not topics", 400)
+
+    if parent_id is None:
+        seq = child_list(doc, field_order(LearningPath), "topics")
+        label = "topic"
+    else:
+        parent = locate_learning_item(doc, parent_id)
+        if parent is None:
+            raise EditError(
+                f"Parent item '{parent_id}' not found in learning path '{path_id}'",
+                status_code=404,
+            )
+        order = field_order(Topic if parent.is_group else Subtopic)
+        seq = child_list(parent.node, order, "subtopics")
+        label = "subtopic"
+
+    taken = collect_item_ids(doc)
+    if item_id is not None:
+        if item_id in taken:
+            raise EditError(
+                f"Id '{item_id}' is already used in learning path '{path_id}'", status_code=422
+            )
+        new_id = item_id
+    else:
+        new_id = unique_id(slug_for_item(name), taken)
+
+    pos = len(seq) if position is None else position
+    check_position(pos, len(seq))
+    node = CommentedMap()
+    node["id"] = new_id
+    node["name"] = name
+    node["status"] = status
+    if summary:
+        node["summary"] = yaml_text(summary)
+    if notes:
+        node["notes"] = yaml_text(notes)
+    if depends_on:
+        deps = CommentedSeq(_check_learning_dependencies(doc, path_id, new_id, depends_on))
+        deps.fa.set_flow_style()
+        node["depends_on"] = deps
+    seq.insert(pos, node)
+    # An unfinished part reopens a done parent; a done part may finish it
+    roll_up_learning(doc, new_id)
+    return new_id, label

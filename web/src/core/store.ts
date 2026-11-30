@@ -43,11 +43,14 @@ import {
   getComponentDetailItems,
   getDependencies,
   getDependents,
+  getLearningDependencies,
+  getLearningDependents,
   getLearningSubtopicItems,
   getProjectGroups,
   getRelatedLearning,
   getRelatedProjects,
   getTopicMarkdown,
+  indexLearningSubtopics,
   indexProjectComponents,
   isListedProject,
   learningTree,
@@ -64,6 +67,7 @@ import {
   type ChildIndex,
   type ComponentEntry,
   type DetailItem,
+  type LearningEntry,
   type ParentRef,
   type TextFieldPatch,
   type TreeGroup,
@@ -103,7 +107,7 @@ export interface Selection {
   componentId: string | null;
   /** Topic selected in the active learning path. */
   topicId: string | null;
-  /** Subtopic selected in the active learning path. */
+  /** Subtopic (any depth) selected in the active learning path. */
   subtopicId: string | null;
 }
 
@@ -117,7 +121,9 @@ export type ExpandKind =
   | "nestedComponents"
   | "childProjects"
   | "learningPaths"
-  | "topics";
+  | "topics"
+  /** Learning subtopics with nested subtopics (like nestedComponents for projects). */
+  | "nestedSubtopics";
 
 export type ExpandState = Record<ExpandKind, Record<string, boolean>>;
 
@@ -160,7 +166,7 @@ export const pendingKeys = {
     `learning-item-fields:${pathId}:${itemId}`,
   /** Any structure edit (add/move/delete/parent) of a project; one at a time per project. */
   structure: (projectId: string) => `structure:${projectId}`,
-  /** A reorder of a learning path's topics or subtopics; one at a time per path. */
+  /** An add or reorder of a learning path's topics or subtopics; one at a time per path. */
   learningStructure: (pathId: string) => `learning-structure:${pathId}`,
   /** Keep or dismiss of one inbox suggestion. */
   suggestion: (projectId: string, suggestionId: string) =>
@@ -207,6 +213,28 @@ export interface AddItemInput {
   position?: number;
 }
 
+/** A new topic (parentId null) or subtopic (parentId = a topic or subtopic id) of a learning path. */
+export interface AddLearningItemInput {
+  parentId: string | null;
+  name: string;
+  /** Explicit id (slug); default: derived from the name, made unique by the server. */
+  id?: string;
+  status?: LearningItemStatus;
+  summary?: string;
+  /** Index in the parent's list; default: append. */
+  position?: number;
+}
+
+/** Body of an add request; the project and learning endpoints take the same shape. */
+function addItemBody(input: AddItemInput | AddLearningItemInput): Record<string, unknown> {
+  const body: Record<string, unknown> = { parent_id: input.parentId, name: input.name };
+  if (input.id !== undefined) body.id = input.id;
+  if (input.status !== undefined) body.status = input.status;
+  if (input.summary !== undefined) body.summary = input.summary;
+  if (input.position !== undefined) body.position = input.position;
+  return body;
+}
+
 /** Where to move an item: `position` in its list, or under `parentId` (components only). */
 export interface MoveTarget {
   /** Omit to reorder in place. Phases/topics can only be reordered. */
@@ -233,6 +261,7 @@ export function initialState(): WorkbenchState {
       childProjects: {},
       learningPaths: {},
       topics: {},
+      nestedSubtopics: {},
     },
     filterText: "",
     showArchived: false,
@@ -263,6 +292,18 @@ export function indexProjects(projects: Project[]): ProjectIndexes {
       childIndex: buildChildIndex(projects, parentOf),
     };
     indexCache.set(projects, hit);
+  }
+  return hit;
+}
+
+const learningIndexCache = new WeakMap<LearningPath, Map<string, LearningEntry>>();
+
+/** indexLearningSubtopics, memoised per learning path object. */
+export function learningIndexOf(lp: LearningPath): Map<string, LearningEntry> {
+  let hit = learningIndexCache.get(lp);
+  if (!hit) {
+    hit = indexLearningSubtopics(lp);
+    learningIndexCache.set(lp, hit);
   }
   return hit;
 }
@@ -314,8 +355,10 @@ export interface WorkbenchView extends ProjectIndexes {
   activeLearningPath: LearningPath | undefined;
   /** Selected topic of the active learning path, defaulting to its first. */
   activeTopic: Topic | null;
-  /** Selected subtopic, else the active topic. */
+  /** Selected subtopic (any depth), else the active topic. */
   activeLearningItem: Topic | Subtopic | null;
+  /** Selected subtopic of the active learning path (with topic + ancestors), or null. */
+  activeLearningEntry: LearningEntry | null;
   /** Markdown notes of the active learning item ("" when none). */
   activeMarkdown: string;
 
@@ -333,8 +376,14 @@ export interface WorkbenchView extends ProjectIndexes {
   dependentsOf: (project: Project, compId: string) => ComponentEntry[];
   /** Level-3 detail rows of a component. */
   componentDetails: (project: Project, comp: Component) => DetailItem[];
-  /** Level-3 study rows of a learning subtopic. */
+  /** Level-3 study rows of a learning subtopic (takeaways, prerequisites, used by). */
   subtopicDetails: (pathId: string, sub: Subtopic) => DetailItem[];
+  /** Every subtopic of a learning path at any depth, by id (memoised). */
+  learningIndex: (lp: LearningPath) => Map<string, LearningEntry>;
+  /** Subtopics the given subtopic depends on. */
+  learningDependenciesOf: (lp: LearningPath, sub: Subtopic) => LearningEntry[];
+  /** Subtopics that depend on the given subtopic. */
+  learningDependentsOf: (lp: LearningPath, subId: string) => LearningEntry[];
   /** Markdown notes of a topic/subtopic. */
   topicMarkdown: (pathId: string, itemId: string) => string;
   /** Learning paths related to a project, sorted. */
@@ -399,16 +448,11 @@ export function selectView(state: WorkbenchState): WorkbenchView {
     snapshot.learning[0];
   const topics = activeLearningPath?.topics || [];
   const activeTopic = topics.find((t) => t.id === selection.topicId) || topics[0] || null;
-  let activeLearningItem: Topic | Subtopic | null = activeTopic;
-  if (selection.subtopicId) {
-    for (const t of topics) {
-      const s = (t.subtopics || []).find((sub) => sub.id === selection.subtopicId);
-      if (s) {
-        activeLearningItem = s;
-        break;
-      }
-    }
-  }
+  const activeLearningEntry =
+    activeLearningPath && selection.subtopicId
+      ? learningIndexOf(activeLearningPath).get(selection.subtopicId) || null
+      : null;
+  const activeLearningItem: Topic | Subtopic | null = activeLearningEntry?.item ?? activeTopic;
 
   const view: WorkbenchView = {
     ...indexes,
@@ -432,6 +476,7 @@ export function selectView(state: WorkbenchState): WorkbenchView {
     activeLearningPath,
     activeTopic,
     activeLearningItem,
+    activeLearningEntry,
     activeMarkdown:
       activeLearningItem && activeLearningPath
         ? getTopicMarkdown(snapshot.topic_markdowns, activeLearningPath.id, activeLearningItem.id)
@@ -446,8 +491,17 @@ export function selectView(state: WorkbenchState): WorkbenchView {
     dependenciesOf: (project, comp) => getDependencies(componentIndexOf(project), comp),
     dependentsOf: (project, compId) => getDependents(componentIndexOf(project), compId),
     componentDetails: (project, comp) => getComponentDetailItems(comp, componentIndexOf(project)),
-    subtopicDetails: (pathId, sub) =>
-      getLearningSubtopicItems(sub, getTopicMarkdown(snapshot.topic_markdowns, pathId, sub.id)),
+    subtopicDetails: (pathId, sub) => {
+      const lp = snapshot.learning.find((l) => l.id === pathId);
+      return getLearningSubtopicItems(
+        sub,
+        getTopicMarkdown(snapshot.topic_markdowns, pathId, sub.id),
+        lp ? learningIndexOf(lp) : undefined,
+      );
+    },
+    learningIndex: learningIndexOf,
+    learningDependenciesOf: (lp, sub) => getLearningDependencies(learningIndexOf(lp), sub),
+    learningDependentsOf: (lp, subId) => getLearningDependents(learningIndexOf(lp), subId),
     topicMarkdown: (pathId, itemId) => getTopicMarkdown(snapshot.topic_markdowns, pathId, itemId),
     relatedLearning: (project) => getRelatedLearning(project, snapshot.learning),
     relatedProjects: (lp) => getRelatedProjects(lp, projectsById),
@@ -490,8 +544,13 @@ export interface WorkbenchActions {
   selectProject: (projectId: string, phaseId?: string | null, compId?: string | null) => void;
   /** Open a project focused on one of its phases or components, by id (or just the project). */
   openProjectAt: (projectId: string, itemId?: string) => void;
-  /** Open a learning path. topicId: undefined = first topic, null = none. subtopicId reveals its topic. */
+  /**
+   * Open a learning path. topicId: undefined = first topic, null = none. subtopicId selects a
+   * subtopic (any depth) and reveals it (its topic and ancestor subtopics expand).
+   */
   selectLearningPath: (pathId: string, topicId?: string | null, subtopicId?: string | null) => void;
+  /** Open a learning path focused on one of its topics or subtopics, by id (or just the path). */
+  openLearningAt: (pathId: string, itemId?: string) => void;
   /** Deselect the selected component (closes its detail). */
   clearComponentSelection: () => void;
   /** Set one id's expanded state in a set. */
@@ -532,7 +591,12 @@ export interface WorkbenchActions {
   addItem: (projectId: string, input: AddItemInput) => Promise<string | null>;
   /** Reorder an item, or move a component under another phase/component (not optimistic). */
   moveItem: (projectId: string, itemId: string, target: MoveTarget) => Promise<boolean>;
-  /** Reorder a learning topic among the path's topics, or a subtopic within its topic (not optimistic). */
+  /**
+   * Add a topic (parentId null) or subtopic under a topic/subtopic of a learning path (not
+   * optimistic). Resolves to the new item id, or null on failure.
+   */
+  addLearningItem: (pathId: string, input: AddLearningItemInput) => Promise<string | null>;
+  /** Reorder a learning topic among the path's topics, or a subtopic within its parent (not optimistic). */
   moveLearningItem: (pathId: string, itemId: string, position: number) => Promise<boolean>;
   /** Permanently delete a phase/component and everything under it (not optimistic). */
   deleteItem: (projectId: string, itemId: string) => Promise<boolean>;
@@ -714,12 +778,15 @@ export function createWorkbench(options: CreateWorkbenchOptions = {}): Workbench
       s = expand(s, "learningPaths", [pathId]);
 
       if (subtopicId && lp) {
-        const top = (lp.topics || []).find((t) =>
-          (t.subtopics || []).some((sub) => sub.id === subtopicId),
-        );
-        if (top) {
-          s = { ...s, selection: { ...s.selection, topicId: top.id } };
-          s = expand(s, "topics", [top.id]);
+        const entry = learningIndexOf(lp).get(subtopicId);
+        if (entry) {
+          s = { ...s, selection: { ...s.selection, topicId: entry.topic.id } };
+          s = expand(s, "topics", [entry.topic.id]);
+          s = expand(
+            s,
+            "nestedSubtopics",
+            entry.ancestors.map((a) => a.id),
+          );
         }
       } else if (topicId && lp) {
         const top = (lp.topics || []).find((t) => t.id === topicId);
@@ -736,6 +803,14 @@ export function createWorkbench(options: CreateWorkbenchOptions = {}): Workbench
     if (loc?.kind === "phase") return selectProject(projectId, itemId, null);
     if (loc?.kind === "component") return selectProject(projectId, loc.entry.phase.id, itemId);
     return selectProject(projectId);
+  };
+
+  const openLearningAt: WorkbenchActions["openLearningAt"] = (pathId, itemId) => {
+    const lp = state.snapshot.learning.find((l) => l.id === pathId);
+    const found = lp && itemId ? findLearningItem(lp, itemId) : null;
+    if (!found) return selectLearningPath(pathId);
+    if (found.item === found.topic) return selectLearningPath(pathId, found.topic.id, null);
+    return selectLearningPath(pathId, found.topic.id, found.item.id);
   };
 
   const navigate: WorkbenchActions["navigate"] = (route) => {
@@ -965,15 +1040,20 @@ export function createWorkbench(options: CreateWorkbenchOptions = {}): Workbench
   };
 
   const addItem: WorkbenchActions["addItem"] = async (projectId, input) => {
-    const body: Record<string, unknown> = { parent_id: input.parentId, name: input.name };
-    if (input.id !== undefined) body.id = input.id;
-    if (input.status !== undefined) body.status = input.status;
-    if (input.summary !== undefined) body.summary = input.summary;
-    if (input.position !== undefined) body.position = input.position;
     const result = await structureWrite(
       projectId,
-      (a) => a.postJson(structureUrls.add(projectId), body),
+      (a) => a.postJson(structureUrls.add(projectId), addItemBody(input)),
       "Could not add item.",
+    );
+    return result?.item_id ?? null;
+  };
+
+  const addLearningItem: WorkbenchActions["addLearningItem"] = async (pathId, input) => {
+    const result = await structureWrite(
+      pathId,
+      (a) => a.postJson(learningStructureUrls.add(pathId), addItemBody(input)),
+      "Could not add item.",
+      pendingKeys.learningStructure(pathId),
     );
     return result?.item_id ?? null;
   };
@@ -1226,6 +1306,7 @@ export function createWorkbench(options: CreateWorkbenchOptions = {}): Workbench
     selectProject,
     openProjectAt,
     selectLearningPath,
+    openLearningAt,
     clearComponentSelection: () =>
       setState((s) => ({ ...s, selection: { ...s.selection, componentId: null } })),
     setExpanded: (kind, id, open) =>
@@ -1246,6 +1327,7 @@ export function createWorkbench(options: CreateWorkbenchOptions = {}): Workbench
     updateLearningFields,
     updateLearningItemFields,
     addItem,
+    addLearningItem,
     moveItem,
     moveLearningItem,
     deleteItem,

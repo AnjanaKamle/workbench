@@ -23,6 +23,7 @@ import {
   getProjectGroups,
   indexProjectComponents,
   learningTree,
+  findLearningItem,
   projectTree,
   projectUsesPhases,
   PROJECT_NODE_PREFIX,
@@ -1424,13 +1425,12 @@ function VisualGraphInner({
           if (top) onSelectLearningItem(top, top);
           return;
         }
-        for (const top of learningPath.topics || []) {
-          const sub = (top.subtopics || []).find((s) => s.id === node.id);
-          if (sub) {
-            onSelectLearningItem(sub, top);
-            return;
-          }
-        }
+        // A subtopic at any depth; selecting a folded one opens it, as for components
+        const found = findLearningItem(learningPath, node.id);
+        if (!found || found.item === found.topic) return;
+        if (found.item.subtopics?.length && !openIdsRef.current.has(node.id))
+          setFold(node.id, true);
+        onSelectLearningItem(found.item, found.topic);
       }
     },
     [

@@ -6,7 +6,7 @@ import datetime
 import secrets
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import typer
 
@@ -355,8 +355,8 @@ def _push_worktree(
     return commit_sha
 
 
-def _open_project_worktree(prefix: str, project_id: str) -> tuple[Path, Path, Path]:
-    """Fetch origin and create a fresh worktree; return (data_dir, wt_dir, project.yaml path)."""
+def _open_fresh_worktree(prefix: str, entity_id: str) -> tuple[Path, Path]:
+    """Fetch origin and create a fresh worktree cut from it; return (data_dir, wt_dir)."""
     data_dir = _get_data_repo_dir()
     cfg = load_local_config()
     try:
@@ -364,18 +364,69 @@ def _open_project_worktree(prefix: str, project_id: str) -> tuple[Path, Path, Pa
     except GitError as exc:
         typer.echo(f"Error fetching origin/{cfg.branch}: {exc}", err=True)
         raise typer.Exit(code=2) from None
-    wt_dir = get_workbench_dir() / "work" / f"{prefix}-{project_id}-{secrets.token_hex(4)}"
+    wt_dir = get_workbench_dir() / "work" / f"{prefix}-{entity_id}-{secrets.token_hex(4)}"
     try:
         create_worktree(data_dir, wt_dir, ref=f"origin/{cfg.branch}")
     except GitError as exc:
         typer.echo(f"Error creating worktree: {exc}", err=True)
         raise typer.Exit(code=2) from None
+    return data_dir, wt_dir
+
+
+def _open_project_worktree(prefix: str, project_id: str) -> tuple[Path, Path, Path]:
+    """Fetch origin and create a fresh worktree; return (data_dir, wt_dir, project.yaml path)."""
+    data_dir, wt_dir = _open_fresh_worktree(prefix, project_id)
     target = wt_dir / "projects" / project_id / "project.yaml"
     if not target.exists():
         remove_worktree(data_dir, wt_dir)
         typer.echo(f"Error: project '{project_id}' does not exist.", err=True)
         raise typer.Exit(code=1)
     return data_dir, wt_dir, target
+
+
+EntityKind = Literal["project", "learning"]
+
+
+def entity_file(root: Path, entity_id: str) -> tuple[EntityKind, Path] | None:
+    """Which entity an id names under a data repo root: a project, else a learning path.
+
+    None when neither exists. An id used by both is an error (Exit 1), since the quick
+    commands take a bare id and could not tell which one is meant.
+    """
+    project = root / "projects" / entity_id / "project.yaml"
+    learning = root / "learning" / entity_id / "path.yaml"
+    if project.exists() and learning.exists():
+        _fail(
+            f"'{entity_id}' is both a project and a learning path; the quick commands cannot "
+            "tell them apart. Rename one of them (ids should be unique across both)."
+        )
+    if project.exists():
+        return "project", project
+    if learning.exists():
+        return "learning", learning
+    return None
+
+
+def entity_scope(kind: EntityKind, entity_id: str, item_id: str | None = None) -> str:
+    """Commit scope: <project>[/<item>] or learning/<path>[/<item>] (see commitmsg)."""
+    base = entity_id if kind == "project" else f"learning/{entity_id}"
+    return f"{base}/{item_id}" if item_id else base
+
+
+def _open_entity_worktree(prefix: str, entity_id: str) -> tuple[Path, Path, Path, EntityKind]:
+    """Like _open_project_worktree, for a project or a learning path id (see entity_file)."""
+    data_dir, wt_dir = _open_fresh_worktree(prefix, entity_id)
+    try:
+        found = entity_file(wt_dir, entity_id)
+    except typer.Exit:
+        remove_worktree(data_dir, wt_dir)
+        raise
+    if found is None:
+        remove_worktree(data_dir, wt_dir)
+        typer.echo(f"Error: no project or learning path with id '{entity_id}' exists.", err=True)
+        raise typer.Exit(code=1)
+    kind, target = found
+    return data_dir, wt_dir, target, kind
 
 
 def _fail(message: str, code: int = 1) -> None:
@@ -392,23 +443,27 @@ def _check_input(check: Callable[[], Any]) -> Any:
 
 
 def _quick_edit(
-    prefix: str, project_id: str, mutate: Callable[[Any], Any], message: Callable[[Any], str]
-) -> tuple[Any, str | None]:
-    """Edit one project.yaml in a fresh worktree and push it on the quick path.
+    prefix: str,
+    entity_id: str,
+    mutate: Callable[[Any, EntityKind], Any],
+    message: Callable[[Any, EntityKind], str],
+) -> tuple[Any, str | None, EntityKind]:
+    """Edit one project.yaml or learning path.yaml in a fresh worktree and push it on the quick path.
 
     Quick path = the full push pipeline (validation, deterministic privacy scan, semantic
     check without removals, rebase/retry) minus the LLM privacy reviewer, reusing the fetch
-    made when the worktree was opened. Returns (mutate's result, pushed sha or None when
-    nothing changed). The worktree is always removed; the cwd repo is marked seen.
+    made when the worktree was opened. `mutate` and `message` get the document's kind.
+    Returns (mutate's result, pushed sha or None when nothing changed, kind). The worktree is
+    always removed; the cwd repo is marked seen.
     """
-    data_dir, wt_dir, target = _open_project_worktree(prefix, project_id)
+    data_dir, wt_dir, target, kind = _open_entity_worktree(prefix, entity_id)
     try:
         doc = load_yaml_roundtrip(target)
         try:
-            result = mutate(doc)
+            result = mutate(doc, kind)
         except edits.EditError as exc:
             hint = (
-                f" (list ids with `workbench show --id {project_id} --brief`)"
+                f" (list ids with `workbench show --id {entity_id} --brief`)"
                 if exc.status_code == 404
                 else ""
             )
@@ -416,7 +471,7 @@ def _quick_edit(
         dump_yaml_roundtrip(doc, target)
         sha = _push_worktree(
             wt_dir,
-            message(result),
+            message(result, kind),
             allow_removals=False,
             mark_seen=True,
             llm_review=False,
@@ -426,4 +481,4 @@ def _quick_edit(
     finally:
         if wt_dir.exists():
             remove_worktree(data_dir, wt_dir)
-    return result, sha
+    return result, sha, kind

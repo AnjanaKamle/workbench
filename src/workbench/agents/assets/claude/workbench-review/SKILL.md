@@ -104,6 +104,9 @@ The "left to do" part is the point of the dashboard; never skip it.
      them.
    - **Learning paths** may list `related_projects: [<project-id>, ...]` — a plain reference to
      projects the learning supports; no status flows either way.
+     Their subtopics nest to any depth (`subtopics:` under a subtopic) and may carry
+     `depends_on: [<subtopic-id>, ...]`, like components; topics are in study order and have no
+     `depends_on`. Learning statuses are `not_started`, `in_progress` and `done`.
    - **Privacy** — never include secrets, API keys, local paths (`/Users/...`, `~/...`), emails,
      private IPs, pasted logs or error output, or personal information.
 

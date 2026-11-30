@@ -23,6 +23,7 @@ from workbench.server.http_checks import require_write_headers as _require_write
 from workbench.server.sync import ServerState
 from workbench.server.writes import (
     WriteError,
+    add_learning_item,
     add_project_item,
     delete_project_item,
     dismiss_suggestion,
@@ -89,7 +90,7 @@ async def _run_body_write(
 ) -> JSONResponse:
     """Shared handler for body-carrying writes: write_fn(state, *ids, body) -> snapshot.
 
-    add_project_item returns (snapshot, item_id); the id is added to the response.
+    add_project_item/add_learning_item return (snapshot, item_id); the id is added to the response.
     """
     _require_write_headers(request)
     body = await _read_json_object(request)
@@ -300,7 +301,12 @@ def create_app(
     ) -> JSONResponse:
         return await _run_body_write(request, state, move_project_item, project_id, item_id)
 
-    # Learning structure: reorder topics (the study order) and subtopics within a topic
+    # Learning structure: add a topic or a subtopic at any depth (same body as project items),
+    # reorder topics (the study order) and subtopics among their siblings
+    @app.post("/api/learning/{path_id}/items")
+    async def post_learning_item_add(path_id: str, request: Request) -> JSONResponse:
+        return await _run_body_write(request, state, add_learning_item, path_id)
+
     @app.post("/api/learning/{path_id}/items/{item_id}/move")
     async def post_learning_item_move(path_id: str, item_id: str, request: Request) -> JSONResponse:
         return await _run_body_write(request, state, move_learning_item, path_id, item_id)

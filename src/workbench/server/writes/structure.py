@@ -1,4 +1,4 @@
-"""Project structure edits: add, move, delete, parent link."""
+"""Project and learning path structure edits: add, move, delete, parent link."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from workbench.edits import subtree_ids as _subtree_ids
 from workbench.models import Component, Phase
 from workbench.server.sync import ServerState
 from workbench.server.writes._transaction import (
+    _LEARNING_ITEM_STATUSES,
     _PHASE_STATUSES,
     WriteError,
     WriteKind,
@@ -47,14 +48,10 @@ def _drop_if_empty(loc: edits.Location, doc: Any) -> None:
 _ADD_KEYS: tuple[str, ...] = ("parent_id", "name", "id", "status", "summary", "position")
 
 
-def add_project_item(
-    state: ServerState, project_id: str, body: object, *, kind: WriteKind = "edit"
-) -> tuple[dict[str, Any], str]:
-    """Add a group (parent_id null) or a component under a group/component. Returns (snapshot, new id)."""
-    _require_slug(project_id, "project id")
+def _parse_add_body(body: object, statuses: tuple[str, ...]) -> dict[str, Any]:
+    """Check an add-item body before touching git (the edits.add_* functions repeat the checks)."""
     data = _require_body(body)
     _reject_unknown_keys(data, _ADD_KEYS)
-    # Check the request before touching git; edits.add_project_item repeats these checks.
     parent_id = data.get("parent_id")
     if parent_id is not None:
         _require_slug(parent_id, "parent_id")
@@ -64,27 +61,35 @@ def add_project_item(
     explicit_id = data.get("id")
     if explicit_id is not None:
         _require_slug(explicit_id, "id")
-    status = _require_status(data.get("status", "not_started"), _PHASE_STATUSES)
+    status = _require_status(data.get("status", "not_started"), statuses)
     summary = data.get("summary", "")
     if not isinstance(summary, str):
         raise WriteError("'summary' must be a string", status_code=400)
     position = data.get("position")
     if position is not None:
         position = _require_position(position)
+    return {
+        "parent_id": parent_id,
+        "name": name,
+        "item_id": explicit_id,
+        "status": status,
+        "summary": summary,
+        "position": position,
+    }
+
+
+def add_project_item(
+    state: ServerState, project_id: str, body: object, *, kind: WriteKind = "edit"
+) -> tuple[dict[str, Any], str]:
+    """Add a group (parent_id null) or a component under a group/component. Returns (snapshot, new id)."""
+    _require_slug(project_id, "project id")
+    args = _parse_add_body(body, _PHASE_STATUSES)
+    parent_id = args["parent_id"]
 
     created: dict[str, str] = {}
 
     def mutate(doc: Any) -> None:
-        new_id, label = edits.add_project_item(
-            doc,
-            project_id,
-            parent_id=parent_id,
-            name=name,
-            item_id=explicit_id,
-            status=status,
-            summary=summary,
-            position=position,
-        )
+        new_id, label = edits.add_project_item(doc, project_id, **args)
         created.update(id=new_id, label=label)
 
     def message() -> str:
@@ -320,7 +325,7 @@ def set_project_parent(state: ServerState, project_id: str, body: object) -> dic
 def move_learning_item(
     state: ServerState, path_id: str, item_id: str, body: object
 ) -> dict[str, Any]:
-    """Reorder a topic among its path's topics, or a subtopic within its topic."""
+    """Reorder a topic among its path's topics, or a subtopic (any depth) among its siblings."""
     _require_slug(path_id, "learning path id")
     _require_slug(item_id, "item id")
     data = _require_body(body)
@@ -339,3 +344,28 @@ def move_learning_item(
         mutate,
         _edit_message(f"move to position {position}", f"learning/{path_id}/{item_id}"),
     )
+
+
+def add_learning_item(
+    state: ServerState, path_id: str, body: object, *, kind: WriteKind = "edit"
+) -> tuple[dict[str, Any], str]:
+    """Add a topic (parent_id null) or a subtopic under a topic/subtopic at any depth.
+
+    Same body and response as add_project_item; returns (snapshot, new id).
+    """
+    _require_slug(path_id, "learning path id")
+    args = _parse_add_body(body, _LEARNING_ITEM_STATUSES)
+    parent_id = args["parent_id"]
+
+    created: dict[str, str] = {}
+
+    def mutate(doc: Any) -> None:
+        new_id, label = edits.add_learning_item(doc, path_id, **args)
+        created.update(id=new_id, label=label)
+
+    def message() -> str:
+        scope = f"learning/{path_id}/{parent_id}" if parent_id else f"learning/{path_id}"
+        return _edit_message(f"add {created['label']} {created['id']}", scope, kind)
+
+    snapshot = _commit_edit(state, "learning", path_id, mutate, message)
+    return snapshot, created["id"]

@@ -1,11 +1,13 @@
 /**
  * Component cards of the project workspace: the centre list's card (CentreComp) and the context
  * panel's card (ContextComp), each with its "N parts" toggle, level-3 detail rows on demand, child
- * projects and (when open) nested components.
+ * projects and (when open) nested components. NestedToggle and DetailRows are shared with the
+ * learning workspace's subtopic cards (LearningSubtopicCards).
  */
 import {
   useWorkbench,
   getItemShortDescription,
+  type ExpandKind,
   type Phase,
   type Component,
   type DetailItem,
@@ -16,22 +18,36 @@ import { ItemStatusMenu } from "./ItemStatusMenu";
 import { StatusNodeGlyph } from "./status";
 import { revealId } from "../revealSelection";
 
-/** Collapsible "N parts" toggle for a component's nested components. */
-function NestedToggle({ comp, testId }: { comp: Component; testId: string }) {
+/**
+ * Collapsible "N parts" toggle for an item's nested parts (a component's components, or a learning
+ * subtopic's subtopics); its open state lives in the `kind` expand set.
+ */
+export function NestedToggle({
+  id,
+  name,
+  count: n,
+  kind,
+  testId,
+}: {
+  id: string;
+  name: string;
+  count: number;
+  kind: ExpandKind;
+  testId: string;
+}) {
   const { isExpanded: expandedIn, setExpanded } = useWorkbench();
-  const n = (comp.components || []).length;
   if (n === 0) return null;
-  const open = expandedIn("nestedComponents", comp.id);
+  const open = expandedIn(kind, id);
   return (
     <button
       type="button"
       className={`nested-toggle-btn ${open ? "open" : ""}`}
       data-testid={testId}
       aria-expanded={open}
-      aria-label={open ? `Hide nested parts of ${comp.name}` : `Show nested parts of ${comp.name}`}
+      aria-label={open ? `Hide nested parts of ${name}` : `Show nested parts of ${name}`}
       onClick={(e) => {
         e.stopPropagation();
-        setExpanded("nestedComponents", comp.id, !open);
+        setExpanded(kind, id, !open);
       }}
     >
       <span className="nested-toggle-caret" aria-hidden="true">
@@ -42,29 +58,31 @@ function NestedToggle({ comp, testId }: { comp: Component; testId: string }) {
   );
 }
 
-/** Level-3 detail rows (items, notes, dependencies, links) of a component. */
-function ComponentItems({
-  projectId,
+/**
+ * Level-3 detail rows (items, notes, dependencies, links, takeaways) of a component or learning
+ * subtopic. A dependency row (one with `targetId`) opens its target through `onOpen`.
+ */
+export function DetailRows({
   items,
   testId,
   withLinks = false,
+  onOpen,
 }: {
-  projectId: string;
   items: DetailItem[];
   testId?: string;
   withLinks?: boolean;
+  onOpen?: (item: DetailItem) => void;
 }) {
-  const { selectProject } = useWorkbench();
   return (
     <div className="tier-3-items-list" data-testid={testId}>
       {items.map((item) => (
         <div
           key={item.id}
-          className={`tier-3-item-row ${item.targetComp ? "clickable" : ""}`}
+          className={`tier-3-item-row ${item.targetId && onOpen ? "clickable" : ""}`}
           onClick={(e) => {
-            if (item.targetComp) {
+            if (item.targetId && onOpen) {
               e.stopPropagation();
-              selectProject(projectId, item.targetComp.phase.id, item.targetComp.comp.id);
+              onOpen(item);
             }
           }}
         >
@@ -111,6 +129,10 @@ export function CentreComp({
   const shortDesc = getItemShortDescription(comp);
   const nested = comp.components || [];
   const nestedOpen = expandedIn("nestedComponents", comp.id);
+  const openTarget = (item: DetailItem) => {
+    if (item.targetComp)
+      selectProject(projectId, item.targetComp.phase.id, item.targetComp.comp.id);
+  };
 
   return (
     <div
@@ -130,7 +152,13 @@ export function CentreComp({
           </div>
         </div>
         <div className="tier-2-header-actions">
-          <NestedToggle comp={comp} testId={`nested-toggle-${comp.id}`} />
+          <NestedToggle
+            id={comp.id}
+            name={comp.name}
+            count={nested.length}
+            kind="nestedComponents"
+            testId={`nested-toggle-${comp.id}`}
+          />
           {childItems.length > 0 && (
             <button
               type="button"
@@ -151,7 +179,7 @@ export function CentreComp({
 
       {/* LEVEL 3: Individual Items shown only when explicitly requested */}
       {isItemsOpen && childItems.length > 0 && (
-        <ComponentItems projectId={projectId} items={childItems} withLinks={true} />
+        <DetailRows items={childItems} withLinks={true} onOpen={openTarget} />
       )}
 
       <ChildProjectRows parentId={projectId} slotId={comp.id} />
@@ -188,6 +216,10 @@ export function ContextComp({
   const shortDesc = getItemShortDescription(comp);
   const nested = comp.components || [];
   const nestedOpen = expandedIn("nestedComponents", comp.id);
+  const openTarget = (item: DetailItem) => {
+    if (item.targetComp)
+      selectProject(projectId, item.targetComp.phase.id, item.targetComp.comp.id);
+  };
 
   return (
     <div
@@ -206,7 +238,13 @@ export function ContextComp({
           </div>
         </div>
         <div className="tier-2-header-actions">
-          <NestedToggle comp={comp} testId={`context-nested-toggle-${comp.id}`} />
+          <NestedToggle
+            id={comp.id}
+            name={comp.name}
+            count={nested.length}
+            kind="nestedComponents"
+            testId={`context-nested-toggle-${comp.id}`}
+          />
           {items.length > 0 && (
             <button
               type="button"
@@ -225,11 +263,7 @@ export function ContextComp({
       </div>
 
       {isExpanded && items.length > 0 && (
-        <ComponentItems
-          projectId={projectId}
-          items={items}
-          testId={`visual-context-items-${comp.id}`}
-        />
+        <DetailRows items={items} testId={`visual-context-items-${comp.id}`} onOpen={openTarget} />
       )}
 
       <ChildProjectRows parentId={projectId} slotId={comp.id} testIdPrefix="visual-context-" />

@@ -1,9 +1,84 @@
-/** Panel A of the learning workspace: the tree of learning paths, their topics and subtopics. */
-import { useWorkbench } from "@workbench-core";
+/**
+ * Panel A of the learning workspace: the tree of learning paths, their topics and subtopics
+ * (nested to any depth, like a project's components in ProjectNavPanel).
+ */
+import { useWorkbench, type Subtopic, type Topic } from "@workbench-core";
 import { MAX_NAV_WIDTH, MIN_NAV_WIDTH } from "../layoutPrefs";
 import { useLook } from "../lookState";
 import { KindBadge, PhaseNumberBadge, StatusNodeGlyph } from "./status";
 import { revealId } from "../revealSelection";
+
+/** Left tree: a subtopic row, then (when open) its nested subtopics. Mirrors TreeComp. */
+function TreeSub({
+  pathId,
+  topic,
+  sub,
+  depth,
+  isSelectedPath,
+}: {
+  pathId: string;
+  topic: Topic;
+  sub: Subtopic;
+  depth: number;
+  isSelectedPath: boolean;
+}) {
+  const { selection, isExpanded: expandedIn, setExpanded, selectLearningPath } = useWorkbench();
+  const isActive = isSelectedPath && selection.subtopicId === sub.id;
+  const nested = sub.subtopics || [];
+  const open = expandedIn("nestedSubtopics", sub.id);
+  return (
+    <>
+      <div
+        className={`tree-comp-row ${isActive ? "active" : ""}`}
+        data-testid={`nav-tree-subtopic-${sub.id}`}
+        data-reveal-id={revealId(pathId, sub.id)}
+        style={depth > 0 ? { paddingLeft: 10 + depth * 14 } : undefined}
+        onClick={(e) => {
+          e.stopPropagation();
+          selectLearningPath(pathId, topic.id, sub.id);
+        }}
+      >
+        {nested.length > 0 ? (
+          <button
+            type="button"
+            className="tree-chevron-btn xs"
+            data-testid={`nav-tree-nested-toggle-${sub.id}`}
+            aria-expanded={open}
+            aria-label={open ? "Collapse nested parts" : "Expand nested parts"}
+            onClick={(e) => {
+              e.stopPropagation();
+              setExpanded("nestedSubtopics", sub.id, !open);
+            }}
+          >
+            {open ? "⌄" : "›"}
+          </button>
+        ) : (
+          <span className="tree-branch-tick">└</span>
+        )}
+        <StatusNodeGlyph status={sub.status} />
+        <span className="tree-comp-name" title={sub.name}>
+          {sub.name}
+        </span>
+        {!open && nested.length > 0 && (
+          <span className="tree-nested-count" title={`${nested.length} nested parts`}>
+            {nested.length}
+          </span>
+        )}
+      </div>
+      {open &&
+        nested.map((s) => (
+          <TreeSub
+            key={s.id}
+            pathId={pathId}
+            topic={topic}
+            sub={s}
+            depth={depth + 1}
+            isSelectedPath={isSelectedPath}
+          />
+        ))}
+    </>
+  );
+}
 
 // PANEL A: Learning Navigation (Left)
 export function LearningNavPanel() {
@@ -102,26 +177,16 @@ export function LearningNavPanel() {
 
                         {isTopExpanded && subs.length > 0 && (
                           <div className="tree-comp-children">
-                            {subs.map((sub) => {
-                              const isSubActive = isSelected && selectedSubtopicId === sub.id;
-                              return (
-                                <div
-                                  key={sub.id}
-                                  className={`tree-comp-row ${isSubActive ? "active" : ""}`}
-                                  data-reveal-id={revealId(lp.id, sub.id)}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    selectLearningPath(lp.id, top.id, sub.id);
-                                  }}
-                                >
-                                  <span className="tree-branch-tick">└</span>
-                                  <StatusNodeGlyph status={sub.status} />
-                                  <span className="tree-comp-name" title={sub.name}>
-                                    {sub.name}
-                                  </span>
-                                </div>
-                              );
-                            })}
+                            {subs.map((sub) => (
+                              <TreeSub
+                                key={sub.id}
+                                pathId={lp.id}
+                                topic={top}
+                                sub={sub}
+                                depth={0}
+                                isSelectedPath={isSelected}
+                              />
+                            ))}
                           </div>
                         )}
                       </div>

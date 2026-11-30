@@ -1,14 +1,16 @@
 /**
  * Today's Work: turns the stored list of chosen roots (a project, a phase or topic, any nested
- * part, a learning path or one of its topics) into ordered steps, grouped by the project or
- * learning path they were chosen from. Each group names its own step to do now and the one after
- * it; the groups themselves are not ranked, because work moves between projects freely.
+ * part, a learning path or any of its topics and nested subtopics) into ordered steps, grouped
+ * by the project or learning path they were chosen from. Each group names its own step to do now
+ * and the one after it; the groups themselves are not ranked, because work moves between projects
+ * freely.
  *
  * Only the roots are stored (`snapshot.today`). Everything else is worked out here from the
  * current data, so a part added to a chosen topic later shows up by itself.
  *
  * Order: a part comes after the parts nested under it and after everything it depends on
- * (`depends_on`), so the list can be worked from top to bottom. An unfinished prerequisite that
+ * (`depends_on`, for project components and learning subtopics alike), so the list can be worked
+ * from top to bottom. An unfinished prerequisite that
  * sits outside the chosen topic is pulled in just before the part that needs it.
  */
 import type { SnapshotData } from "./api";
@@ -255,17 +257,31 @@ function collectProjectNode(
   return key;
 }
 
+/** Same rules as `collectProjectNode`: prerequisites first, then nested parts, then the node. */
 function collectLearningNode(
   c: Collector,
   path: LearningPath,
   node: LearningNode,
   trail: string[],
   root: string,
+  neededBy?: string,
 ): string {
   const key = stepKey("learning", path.id, node.id);
   if (c.seen.has(key)) return key;
-  c.seen.add(key);
-  const partKeys = ((node as Topic).subtopics ?? []).map((sub) =>
+  c.seen.add(key); // before descending, so a dependency cycle cannot loop
+
+  // What this subtopic depends on comes first, wherever it sits in the path
+  const needKeys: string[] = [];
+  for (const depId of (node as Subtopic).depends_on ?? []) {
+    const dep = findLearningNode(path, depId);
+    if (!dep) continue;
+    const depKey = stepKey("learning", path.id, depId);
+    if (dep.node.status === "done" && !c.keepDone.has(depKey)) continue;
+    collectLearningNode(c, path, dep.node, dep.trail, root, node.name);
+    needKeys.push(depKey);
+  }
+
+  const partKeys = (node.subtopics ?? []).map((sub) =>
     collectLearningNode(c, path, sub, [...trail, node.name], root),
   );
   c.drafts.push({
@@ -279,9 +295,10 @@ function collectLearningNode(
     status: node.status ?? "not_started",
     trail,
     hasParts: partKeys.length > 0,
+    neededBy,
     entryKey: root,
     partKeys,
-    needKeys: [],
+    needKeys,
   });
   return key;
 }
@@ -290,12 +307,18 @@ function findLearningNode(
   path: LearningPath,
   itemId: string,
 ): { node: LearningNode; trail: string[] } | null {
-  for (const topic of path.topics ?? []) {
-    if (topic.id === itemId) return { node: topic, trail: [] };
-    const sub = (topic.subtopics ?? []).find((s) => s.id === itemId);
-    if (sub) return { node: sub, trail: [topic.name] };
-  }
-  return null;
+  const walk = (
+    nodes: LearningNode[],
+    trail: string[],
+  ): { node: LearningNode; trail: string[] } | null => {
+    for (const node of nodes) {
+      if (node.id === itemId) return { node, trail };
+      const found = walk(node.subtopics ?? [], [...trail, node.name]);
+      if (found) return found;
+    }
+    return null;
+  };
+  return walk(path.topics ?? [], []);
 }
 
 /** Collects one stored entry; false when what it points at no longer exists. */
@@ -412,13 +435,13 @@ function outlineOf(snapshot: SnapshotData, kind: TodayKind, ownerId: string): Ou
     }
   } else {
     const path = snapshot.learning.find((lp) => lp.id === ownerId);
+    const walk = (node: LearningNode, n: number) => {
+      order.set(node.id, order.size);
+      place.set(node.id, n);
+      for (const sub of node.subtopics ?? []) walk(sub, n);
+    };
     (path?.topics ?? []).forEach((topic, i) => {
-      order.set(topic.id, order.size);
-      place.set(topic.id, i + 1);
-      for (const sub of topic.subtopics ?? []) {
-        order.set(sub.id, order.size);
-        place.set(sub.id, i + 1);
-      }
+      walk(topic, i + 1);
     });
   }
   return { order, place: numbered ? place : null };

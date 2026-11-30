@@ -12,7 +12,12 @@ import typer
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
 from workbench import commitmsg, edits
-from workbench.cli._common import _get_data_repo_dir, _load_all_projects, _push_worktree
+from workbench.cli._common import (
+    _get_data_repo_dir,
+    _load_all_projects,
+    _push_worktree,
+    entity_file,
+)
 from workbench.config import get_workbench_dir, load_local_config
 from workbench.gitops import (
     GitError,
@@ -41,15 +46,22 @@ app = typer.Typer()
 
 @app.command("show")
 def cmd_show(
-    project_id: str | None = typer.Option(None, "--id", help="Explicit project ID to show"),
+    project_id: str | None = typer.Option(
+        None, "--id", help="Explicit project or learning path id to show"
+    ),
     item_id: str | None = typer.Option(
-        None, "--item", help="Show only this phase/topic/component (any depth) and its parts"
+        None,
+        "--item",
+        help="Show only this phase/topic/component or learning topic/subtopic (any depth)",
     ),
     brief: bool = typer.Option(
         False, "--brief", help="Compact outline: one line per item (id, status, name)"
     ),
 ) -> None:
-    """In a project repo: print that project's YAML, or 'unregistered' plus instructions."""
+    """In a project repo: print that project's YAML, or 'unregistered' plus instructions.
+
+    With --id, print that project, or the learning path with that id when no project has it.
+    """
     data_dir = _get_data_repo_dir()
     cfg = load_local_config()
     try:
@@ -59,14 +71,18 @@ def cmd_show(
         pass
 
     if project_id:
-        pfile = data_dir / "projects" / project_id / "project.yaml"
-        if not pfile.exists():
+        found = entity_file(data_dir, project_id)
+        if found is None:
             typer.echo(
-                f"unregistered: project '{project_id}' is not registered in Workbench.\n"
+                f"unregistered: no project or learning path '{project_id}' in Workbench.\n"
                 "Run 'workbench begin' inside the project repository to register and edit it."
             )
             return
-        _print_project(data_dir, pfile, item_id, brief)
+        kind, pfile = found
+        if kind == "learning":
+            _print_learning(pfile, item_id, brief)
+        else:
+            _print_project(data_dir, pfile, item_id, brief)
         return
 
     cwd = Path.cwd()
@@ -125,6 +141,33 @@ def _print_project(data_dir: Path, pfile: Path, item_id: str | None, brief: bool
             _outline_item(group, 1, child_projects, lines)
     else:
         _outline_item(node, 0, child_projects, lines)
+    typer.echo("\n".join(lines))
+
+
+def _print_learning(pfile: Path, item_id: str | None, brief: bool) -> None:
+    """Like _print_project for a learning path: whole file, one item's subtree, or an outline."""
+    if item_id is None and not brief:
+        typer.echo(pfile.read_text(encoding="utf-8"), nl=False)
+        return
+    doc = load_yaml_roundtrip(pfile)
+    path_id = str(doc.get("id") or pfile.parent.name)
+    node = doc
+    if item_id is not None:
+        loc = edits.locate_learning_item(doc, item_id)
+        if loc is None:
+            typer.echo(f"Error: item '{item_id}' not found in learning path '{path_id}'.", err=True)
+            raise typer.Exit(code=1)
+        node = loc.node
+    if not brief:
+        typer.echo(dump_yaml_roundtrip(node), nl=False)
+        return
+    lines: list[str] = []
+    if node is doc:
+        lines.append(_outline_line(doc, 0, prefix="[learning] "))
+        for topic in edits.children(doc, ("topics",)):
+            _outline_item(topic, 1, {}, lines)
+    else:
+        _outline_item(node, 0, {}, lines)
     typer.echo("\n".join(lines))
 
 

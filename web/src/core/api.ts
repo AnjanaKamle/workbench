@@ -39,7 +39,10 @@ export interface WriteResult {
   ok?: boolean;
   snapshot?: SnapshotData;
   status?: SyncStatus;
-  /** Id of the item created by an add (POST /api/projects/{id}/items) or a suggestion keep. */
+  /**
+   * Id of the item created by an add (POST /api/projects/{id}/items or /api/learning/{id}/items)
+   * or a suggestion keep.
+   */
   item_id?: string;
 }
 
@@ -143,8 +146,13 @@ export const structureUrls = {
   parent: (projectId: string) => `/api/projects/${enc(projectId)}/parent`,
 };
 
-/** Learning path structure: reorder a topic (the study order) or a subtopic within its topic. */
+/**
+ * Learning path structure: add a topic or subtopic (same body as the project add:
+ * `{parent_id, name, id?, status?, summary?, position?}`, parent_id null = a new topic), and
+ * reorder a topic (the study order) or a subtopic within its parent.
+ */
 export const learningStructureUrls = {
+  add: (pathId: string) => `/api/learning/${enc(pathId)}/items`,
   move: (pathId: string, itemId: string) =>
     `/api/learning/${enc(pathId)}/items/${enc(itemId)}/move`,
 };

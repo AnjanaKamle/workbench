@@ -102,7 +102,11 @@ def build_server(client: AgentClient, auth: AuthProvider | None = None) -> FastM
 
     @mcp.tool(annotations=_READ)
     def show_learning_path(path_id: Id) -> str:
-        """Show one learning path as an outline: its topics and subtopics with status and id."""
+        """Show one learning path as an outline: its topics and subtopics with status and id.
+
+        Subtopics nest (a part of a subtopic is indented under it) and list the subtopics they
+        need first. Use the ids from this outline with the other learning tools.
+        """
         return format_learning_path(_call(lambda: client.learning(path_id)))
 
     @mcp.tool(annotations={**_WRITE, "idempotentHint": True})
@@ -200,6 +204,35 @@ def build_server(client: AgentClient, auth: AuthProvider | None = None) -> FastM
         """
         result = _call(lambda: client.set_learning_status(path_id, item_id, status))
         return f"Set {path_id}/{item_id} to {status} ({_committed(result)})."
+
+    @mcp.tool(annotations=_WRITE)
+    def add_learning_item(
+        path_id: Id,
+        name: Name,
+        parent_id: Annotated[
+            str | None,
+            Field(
+                pattern=SLUG_PATTERN,
+                max_length=48,
+                description=(
+                    "Id of the topic or subtopic this belongs under. Leave it out only to "
+                    "create a new topic."
+                ),
+            ),
+        ] = None,
+        summary: Summary = None,
+        status: LearningStatus = "not_started",
+    ) -> str:
+        """Add a topic or subtopic to a learning path: something the owner wants to learn next,
+        or a prerequisite the conversation found missing.
+
+        Put a narrower subject under the topic or subtopic it belongs to (parts of parts are
+        fine). Add only what the owner asked for or agreed to.
+        """
+        result = _call(lambda: client.add_learning_item(path_id, name, parent_id, summary, status))
+        where = f"under {parent_id}" if parent_id else "as a new topic"
+        item_id = result.get("item_id", "?")
+        return f"Added {name!r} to {path_id} {where} with id {item_id} ({_committed(result)})."
 
     @mcp.tool(annotations={**_WRITE, "idempotentHint": True})
     def update_learning_item_notes(

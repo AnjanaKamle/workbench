@@ -59,7 +59,22 @@ LEARNING: dict[str, Any] = {
             "name": "Nodes",
             "status": "done",
             "notes": "Can write a publisher",
-            "subtopics": [{"id": "qos", "name": "QoS", "status": "in_progress"}],
+            "subtopics": [
+                {
+                    "id": "qos",
+                    "name": "QoS",
+                    "status": "in_progress",
+                    "subtopics": [
+                        {"id": "reliability", "name": "Reliability", "status": "done"},
+                        {
+                            "id": "deadline",
+                            "name": "Deadline",
+                            "status": "not_started",
+                            "depends_on": ["reliability"],
+                        },
+                    ],
+                }
+            ],
         }
     ],
 }
@@ -138,6 +153,7 @@ async def test_only_the_intended_tools_are_exposed(mcp_client: Client) -> None:
         "suggest_item",
         "set_learning_item_status",
         "update_learning_item_notes",
+        "add_learning_item",
     }
     for tool in tools.values():
         assert tool.description and len(tool.description) > 40, tool.name
@@ -174,6 +190,9 @@ async def test_show_learning_path(mcp_client: Client) -> None:
     assert "- [done] Nodes (nodes)" in text
     assert "  - [in_progress] QoS (qos)" in text
     assert "notes: Can write a publisher" in text
+    # Subtopics nest to any depth and show what they need first, like project items
+    assert "    - [done] Reliability (reliability)" in text
+    assert "    - [not_started] Deadline (deadline)\n      needs: reliability" in text
 
 
 # --- writes ---
@@ -281,6 +300,39 @@ async def test_learning_writes(mcp_client: Client, api: FakeAgentApi) -> None:
         ("/agent/v1/learning/ros2/items/qos/status", {"status": "done"}),
         ("/agent/v1/learning/ros2/items/qos/fields", {"notes": "Got it"}),
     ]
+
+
+async def test_add_learning_item_at_any_depth(mcp_client: Client, api: FakeAgentApi) -> None:
+    is_error, text = await _call(
+        mcp_client,
+        "add_learning_item",
+        path_id="ros2",
+        name="Lifespan",
+        parent_id="qos",
+        summary="How long samples stay valid",
+    )
+    assert not is_error, text
+    assert "with id new-item" in text and "under qos" in text
+    assert api.requests[-1][1:3] == (
+        "/agent/v1/learning/ros2/items",
+        {
+            "parent_id": "qos",
+            "name": "Lifespan",
+            "status": "not_started",
+            "summary": "How long samples stay valid",
+        },
+    )
+
+    is_error, text = await _call(mcp_client, "add_learning_item", path_id="ros2", name="Actions")
+    assert not is_error and "as a new topic" in text
+    assert api.requests[-1][2] == {"parent_id": None, "name": "Actions", "status": "not_started"}
+
+    # Learning items have no parked status; refused before any call
+    count = len(api.requests)
+    is_error, _ = await _call(
+        mcp_client, "add_learning_item", path_id="ros2", name="X", status="parked"
+    )
+    assert is_error and len(api.requests) == count
 
 
 async def test_null_commit_is_reported(mcp_client: Client, api: FakeAgentApi) -> None:

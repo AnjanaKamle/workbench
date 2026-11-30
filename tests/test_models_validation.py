@@ -6,10 +6,11 @@ import json
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from workbench.gitops import commit_all, get_root_commit, init_repo, run_git
 from workbench.identity import AmbiguousRepoIdentityError, find_project_for_repo
-from workbench.models import Project, generate_json_schemas
+from workbench.models import LearningPath, Project, generate_json_schemas
 from workbench.privacy import scan_data_structure
 from workbench.semantic import check_semantic_diff
 from workbench.validate import (
@@ -461,6 +462,54 @@ def test_semantic_diff_sees_nested_components() -> None:
     # The >30% deletion check counts text inside nested components
     wordy = project([dict(wheel, notes="x" * 400)])
     assert any("Mass deletion" in e for e in check_semantic_diff(wordy, old).errors)
+
+
+def test_semantic_diff_and_model_see_nested_learning_subtopics() -> None:
+    """A subtopic removed at any depth is caught; nested ids and depends_on are validated."""
+
+    def path(deep: list[dict]) -> dict:
+        return {
+            "schema_version": 1,
+            "id": "kin",
+            "name": "Kinematics",
+            "status": "active",
+            "updated": "2026-11-30",
+            "topics": [
+                {
+                    "id": "poe",
+                    "name": "PoE",
+                    "status": "in_progress",
+                    "subtopics": [
+                        {"id": "space", "name": "Space", "status": "done"},
+                        {"id": "jac", "name": "Jacobian", "status": "done", "subtopics": deep},
+                    ],
+                }
+            ],
+        }
+
+    rank = {"id": "rank", "name": "Rank", "status": "done", "depends_on": ["space"]}
+    old = path([rank])
+    LearningPath.model_validate(old)
+    res = check_semantic_diff(old, path([]), allow_removals=False)
+    assert any("subtopic ID 'rank'" in e for e in res.errors)
+    renamed = path([dict(rank, id="rank-2")])
+    assert any("renamed" in e for e in check_semantic_diff(old, renamed).errors)
+
+    for deep, expected in (
+        ([dict(rank, id="space")], "Duplicate topic/subtopic id"),
+        ([dict(rank, depends_on=["nope"])], "unknown subtopic 'nope'"),
+        ([dict(rank, depends_on=["poe"])], "unknown subtopic 'poe'"),  # topics are not deps
+        ([dict(rank, depends_on=["rank"])], "itself"),
+        (
+            [
+                dict(rank, depends_on=["other"]),
+                {"id": "other", "name": "O", "status": "done", "depends_on": ["rank"]},
+            ],
+            "Dependency cycle",
+        ),
+    ):
+        with pytest.raises(ValidationError, match=expected):
+            LearningPath.model_validate(path(deep))
 
 
 def test_privacy_scan_reaches_nested_components() -> None:

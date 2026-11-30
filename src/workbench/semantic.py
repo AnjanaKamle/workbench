@@ -53,12 +53,13 @@ def _collect_string_length(obj: Any, ignore_keys: set[str] | None = None) -> int
 
 
 def _flatten_components(items: list[Any]) -> list[dict[str, Any]]:
-    """Return items plus every component nested under them via `components:`, depth first."""
+    """Return items plus everything nested under them (components, or learning subtopics), depth first."""
     out: list[dict[str, Any]] = []
     for item in items or []:
         if isinstance(item, dict):
             out.append(item)
-            out.extend(_flatten_components(item.get("components", []) or []))
+            for key in ("components", "subtopics"):
+                out.extend(_flatten_components(item.get(key, []) or []))
     return out
 
 

@@ -156,11 +156,7 @@ def validate_learning_file(
     if check_topics_dir and path.name == "path.yaml":
         topics_dir = path.parent / "topics"
         if topics_dir.exists():
-            valid_item_ids: set[str] = set()
-            for t in lp.topics:
-                valid_item_ids.add(t.id)
-                for s in t.subtopics:
-                    valid_item_ids.add(s.id)
+            valid_item_ids = {t.id for t in lp.topics} | {s.id for s in lp.all_subtopics()}
 
             for md_file in sorted(topics_dir.iterdir()):
                 if md_file.name.startswith("."):

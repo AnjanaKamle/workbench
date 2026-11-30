@@ -20,12 +20,14 @@ export type Name1 = string;
 export type Notes = string;
 export type References1 = Link[];
 export type Status1 = "not_started" | "in_progress" | "done";
+export type DependsOn = string[];
 export type Description2 = string;
 export type Id2 = string;
 export type Name2 = string;
 export type Notes1 = string;
 export type References2 = Link[];
 export type Status2 = "not_started" | "in_progress" | "done";
+export type Subtopics1 = Subtopic[];
 export type Summary = string;
 export type Subtopics = Subtopic[];
 export type Summary1 = string;
@@ -70,11 +72,13 @@ export interface Topic {
  * via the `definition` "Subtopic".
  */
 export interface Subtopic {
+  depends_on?: DependsOn;
   description?: Description2;
   id: Id2;
   name: Name2;
   notes?: Notes1;
   references?: References2;
   status: Status2;
+  subtopics?: Subtopics1;
   summary?: Summary;
 }
