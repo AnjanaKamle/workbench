@@ -6,6 +6,16 @@ Each release on [GitHub Releases](https://github.com/user7217/workbench/releases
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-01
+
+### Added
+
+- **Learning paths work like projects:** `workbench show`, `workbench set` and `workbench add` take a learning path id with the same options and output as for a project (a project id wins if both exist; `workbench new` now refuses an id the other kind already uses). Subtopics nest to any depth and may list `depends_on: [<subtopic-id>, ...]`, checked like component dependencies; a parent topic or subtopic follows its parts at every level. The dashboard shows nested subtopics in the navigation tree, cards, inspector (with Prerequisites / Used By), map and Today, and can add topics and subtopics (`POST /api/learning/{id}/items`). `workbench learning import` / `export` read and write `####` and deeper headings as nested subtopics. The claude.ai connector gains an `add_learning_item` tool. See docs/reference.md §2.
+
+### Changed
+
+- **Data format:** learning-path subtopics may now contain `subtopics` and `depends_on`. Older CLIs, servers and connectors reject such a file, so update every install (server, laptop CLI, connector image) to 0.5.0 before nesting subtopics or adding learning dependencies.
+
 ## [0.4.0] - 2026-11-26
 
 ### Added
@@ -111,7 +121,8 @@ The first release. Everything below is new.
 - **Security:** write endpoints require `X-Workbench: 1` and JSON; a server listening on localhost rejects other `Host` names, blocking DNS rebinding.
 - **Releases:** one version number for the Python package, web UI and desktop app (`scripts/version.py`), this changelog, and a release workflow that builds the `.dmg`, the wheel and sdist, and the Docker image for each `v*` tag.
 
-[Unreleased]: https://github.com/user7217/workbench/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/user7217/workbench/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/user7217/workbench/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/user7217/workbench/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/user7217/workbench/compare/v0.2.3...v0.3.0
 [0.2.3]: https://github.com/user7217/workbench/compare/v0.2.2...v0.2.3
