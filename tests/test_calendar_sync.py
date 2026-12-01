@@ -7,10 +7,13 @@ import json
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
 from workbench import calendar_sync as cs
 from workbench.agents import updater
 from workbench.config import WorkbenchLocalConfig, load_local_config, save_local_config
+from workbench.server.app import create_app
+from workbench.server.sync import ServerState
 
 CAL = "demo-calendar"
 TODAY = datetime.date(2026, 1, 10)
@@ -209,3 +212,63 @@ def test_config_round_trip_and_off_by_default(tmp_path: Path):
     assert load_local_config(home_dir=tmp_path).calendar_id == ""
     save_local_config(CFG, home_dir=tmp_path)
     assert load_local_config(home_dir=tmp_path) == CFG
+
+
+def test_worker_does_nothing_while_switched_off(tmp_path: Path):
+    now, runs, on = [0.0], [], [False]
+
+    def run(cfg, snapshot, today):
+        runs.append(now[0])
+        return []
+
+    worker = cs.CalendarSyncWorker(
+        CFG,
+        lambda: SNAPSHOT,
+        tmp_path / "synced",
+        run,
+        lambda: now[0],
+        lambda: TODAY,
+        enabled=lambda: on[0],
+    )
+    worker.tick()
+    now[0] = 61
+    assert not worker.tick() and runs == []
+    on[0] = True
+    worker.tick()  # catches up after the usual quiet time
+    now[0] = 122
+    worker.tick()
+    assert runs == [122]
+
+
+def switch_client(tmp_path: Path):
+    state = ServerState(remote_url="", state_dir=tmp_path / "state")
+    app = create_app(state=state, enable_background_loop=False)
+    return TestClient(app)
+
+
+def post_switch(client, body, headers=None):
+    return client.post(
+        "/api/calendar/enabled",
+        json=body,
+        headers={"X-Workbench": "1"} if headers is None else headers,
+    )
+
+
+def test_switch_is_on_by_default_and_remembered(tmp_path: Path):
+    save_local_config(CFG)
+    with switch_client(tmp_path) as client:
+        assert client.get("/api/snapshot").json()["calendar"] == {"enabled": True}
+        answer = post_switch(client, {"enabled": False})
+        assert answer.json()["snapshot"]["calendar"] == {"enabled": False}
+        assert post_switch(client, {"enabled": "no"}).status_code == 400
+        assert post_switch(client, {"enabled": True}, headers={}).status_code == 403
+    saved = load_local_config()
+    assert saved.calendar_save is False and saved.calendar_id == CAL
+    with switch_client(tmp_path) as client:
+        assert client.get("/api/snapshot").json()["calendar"] == {"enabled": False}
+
+
+def test_switch_is_hidden_without_a_calendar(tmp_path: Path):
+    with switch_client(tmp_path) as client:
+        assert "calendar" not in client.get("/api/snapshot").json()
+        assert post_switch(client, {"enabled": True}).status_code == 404

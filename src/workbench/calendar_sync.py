@@ -252,9 +252,11 @@ class CalendarSyncWorker:
         run: Callable[..., list[Change]] = sync,
         clock: Callable[[], float] = time.monotonic,
         today: Callable[[], datetime.date] = datetime.date.today,
+        enabled: Callable[[], bool] = lambda: True,
     ) -> None:
         self.cfg, self.get_snapshot, self.state_file = cfg, get_snapshot, state_file
         self.run, self.clock, self.today = run, clock, today
+        self.enabled = enabled
         self._seen: str | None = None
         self._seen_at = 0.0
         self._retry_at = 0.0
@@ -262,6 +264,8 @@ class CalendarSyncWorker:
 
     def tick(self) -> bool:
         """Sync if due. Returns True after a successful sync."""
+        if not self.enabled():
+            return False
         snapshot = self.get_snapshot()
         if not snapshot.get("commit"):
             return False

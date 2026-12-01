@@ -224,12 +224,15 @@ An event takes part when its owner is the calendar and its description has a lin
 
 ```toml
 calendar_id = "<calendar id>"                  # empty (the default) turns the sync off
+calendar_save = true                           # the dashboard's Settings > Save to calendar switch
 calendar_command = "claude -p --model sonnet"  # use a full path if `claude` is not on the server's PATH
 calendar_tool_prefix = "mcp__claude_ai_Google_Calendar__"  # the connector's `list_events` and `update_event`
 calendar_delay_seconds = 90                    # quiet time after the last change before a run
 ```
 
 A run starts after the set of finished items changes and once a day; a failed run is retried after 15 minutes and logged by the server. Each run uses the agent's usage allowance. Changes made outside this server are seen at its next poll. `workbench calendar-sync [--dry-run]` runs it by hand. The server reads these settings when it starts.
+
+When `calendar_id` is set, the snapshot carries `calendar: {enabled}` and the dashboard's Settings menu shows **Save to calendar** (on by default). `POST /api/calendar/enabled` with `{"enabled": bool}` changes it. While off, automatic runs stop; turning it on catches up on changes made meanwhile.
 
 ---
 

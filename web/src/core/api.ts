@@ -20,6 +20,8 @@ export interface SnapshotData {
    * Older servers omit it.
    */
   today?: TodayData;
+  /** The "Save to calendar" switch; absent when the server has no calendar set up. */
+  calendar?: { enabled: boolean };
   commit: string | null;
   synced_at: string | null;
 }
@@ -170,6 +172,9 @@ export const todayUrl = "/api/today";
 
 /** Today's Work on/off switch (`enabled` in today.yaml); body `{enabled: boolean}`. */
 export const todayEnabledUrl = "/api/today/enabled";
+
+/** "Save to calendar" switch, kept by this server; body `{enabled: boolean}`. */
+export const calendarEnabledUrl = "/api/calendar/enabled";
 
 /** Body of POST /api/today: the day the list is for and the roots, in order. */
 export function todayBody(day: string, entries: TodayEntry[]) {

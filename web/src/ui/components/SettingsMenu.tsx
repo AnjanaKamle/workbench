@@ -1,10 +1,11 @@
 /**
  * The Settings menu at the bottom of the sidebar (a tab of the tab bar on a phone). It holds the
- * two preferences of the dashboard:
+ * preferences of the dashboard:
  * - the dependency map's layout, a look-only choice kept in this browser, since a phone and a
  *   laptop suit different layouts;
  * - Today's Work on or off, saved as `enabled` in today.yaml, so it applies to every device and
- *   server that reads the same data repository.
+ *   server that reads the same data repository;
+ * - Save to calendar on or off, kept by the server's computer; shown only when a calendar is set up.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useWorkbench } from "@workbench-core";
@@ -73,6 +74,7 @@ export function SettingsMenu({ collapsed }: { collapsed: boolean }) {
   }, [open, close]);
 
   const todayOn = wb.todayEnabled;
+  const calendar = wb.snapshot.calendar;
 
   return (
     <div className="settings-menu">
@@ -141,6 +143,28 @@ export function SettingsMenu({ collapsed }: { collapsed: boolean }) {
               <span className="settings-switch-knob" aria-hidden="true" />
             </button>
           </div>
+
+          {calendar && (
+            <div className="settings-row">
+              <div className="settings-text">
+                <span className="settings-label" id="settings-calendar">
+                  Save to calendar
+                </span>
+                <span className="settings-hint">Ticks tagged events when done</span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={calendar.enabled}
+                aria-labelledby="settings-calendar"
+                className={calendar.enabled ? "settings-switch is-on" : "settings-switch"}
+                data-testid="settings-calendar-switch"
+                onClick={() => void wb.setCalendarEnabled(!calendar.enabled)}
+              >
+                <span className="settings-switch-knob" aria-hidden="true" />
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -63,6 +63,8 @@ class ServerState:
             "synced_at": None,
         }
     )
+    # The "Save to calendar" switch; None when no calendar is set up, which hides it
+    calendar_save: bool | None = None
     last_good_commit: str | None = None
     last_checked_at: str | None = None
     last_error: SyncErrorInfo | None = None
@@ -213,7 +215,11 @@ class ServerState:
     def get_snapshot_dict(self) -> dict[str, Any]:
         """The snapshot as handed to a client (a shallow copy of the cached data)."""
         with self._lock:
-            return dict(self.snapshot)
+            out = dict(self.snapshot)
+            out.pop("calendar", None)  # a setting of this server, never restored from disk
+            if self.calendar_save is not None:
+                out["calendar"] = {"enabled": self.calendar_save}
+            return out
 
 
 def _last_changed(repo_root: Path, env: dict[str, str] | None = None) -> dict[str, dict[str, str]]:

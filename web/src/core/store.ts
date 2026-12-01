@@ -25,6 +25,7 @@ import {
   suggestionUrls,
   todayBody,
   todayEnabledUrl,
+  calendarEnabledUrl,
   todayUrl,
   type SnapshotData,
   type SyncStatus,
@@ -175,6 +176,8 @@ export const pendingKeys = {
   today: "today",
   /** A save of the Today's Work on/off switch is in flight. */
   todayEnabled: "today-enabled",
+  /** A save of the "Save to calendar" switch is in flight. */
+  calendarEnabled: "calendar-enabled",
 };
 
 // Text-field shapes accepted by the fields endpoints. "" removes an optional field; name can't be "".
@@ -628,6 +631,8 @@ export interface WorkbenchActions {
    * is kept while it is off. Resolves true on success or when nothing changed.
    */
   setTodayEnabled: (on: boolean) => Promise<boolean>;
+  /** Turn "Save to calendar" on or off (optimistic). Only offered when `snapshot.calendar` exists. */
+  setCalendarEnabled: (on: boolean) => Promise<boolean>;
   /** The shared "apply locally, POST, adopt server result, revert on failure" pattern. */
   optimisticWrite: (write: OptimisticWrite) => Promise<boolean>;
 }
@@ -1275,6 +1280,15 @@ export function createWorkbench(options: CreateWorkbenchOptions = {}): Workbench
     }
   };
 
+  const setCalendarEnabled: WorkbenchActions["setCalendarEnabled"] = (on) =>
+    optimisticWrite({
+      key: pendingKeys.calendarEnabled,
+      request: (a) => a.postJson(calendarEnabledUrl, { enabled: on }),
+      apply: (snapshot) => ({ ...snapshot, calendar: { enabled: on } }),
+      revert: (snapshot) => ({ ...snapshot, calendar: { enabled: !on } }),
+      failureMessage: `Could not turn Save to calendar ${on ? "on" : "off"} — reverted.`,
+    });
+
   const addToToday: WorkbenchActions["addToToday"] = async (entry) => {
     const today = todayOf(state.snapshot);
     if (hasEntry(today, entry)) return true;
@@ -1338,6 +1352,7 @@ export function createWorkbench(options: CreateWorkbenchOptions = {}): Workbench
     removeFromToday,
     setTodayEntries,
     setTodayEnabled,
+    setCalendarEnabled,
     dismissError: () => setState((s) => (s.lastError ? { ...s, lastError: null } : s)),
     optimisticWrite,
   };

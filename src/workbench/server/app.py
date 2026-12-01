@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import logging
 import os
 from collections.abc import Callable
@@ -16,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from workbench.calendar_sync import CalendarSyncWorker
-from workbench.config import load_local_config
+from workbench.config import load_local_config, save_local_config
 from workbench.discovery.github import run_github_discovery
 from workbench.server.agent_api import create_agent_app
 from workbench.server.agent_socket import AgentSocketServer, agent_socket_settings_from_env
@@ -210,9 +211,14 @@ def create_app(
 
         calendar_worker: CalendarSyncWorker | None = None
         local_cfg = load_local_config()
+        if local_cfg.calendar_id:
+            state.calendar_save = local_cfg.calendar_save
         if enable_background_loop and local_cfg.calendar_id:
             calendar_worker = CalendarSyncWorker(
-                local_cfg, state.get_snapshot_dict, state.state_dir / "calendar-synced"
+                local_cfg,
+                state.get_snapshot_dict,
+                state.state_dir / "calendar-synced",
+                enabled=lambda: state.calendar_save is True,
             )
             calendar_worker.start()
 
@@ -355,6 +361,19 @@ def create_app(
     @app.post("/api/today/enabled")
     async def post_today_enabled(request: Request) -> JSONResponse:
         return await _run_body_write(request, state, set_today_enabled)
+
+    # "Save to calendar" switch, kept in this computer's config.toml (not in the data repo)
+    @app.post("/api/calendar/enabled")
+    async def post_calendar_enabled(request: Request) -> JSONResponse:
+        _require_write_headers(request)
+        enabled = (await _read_json_object(request)).get("enabled")
+        if not isinstance(enabled, bool):
+            raise HTTPException(status_code=400, detail="'enabled' must be true or false")
+        if state.calendar_save is None:
+            raise HTTPException(status_code=404, detail="No calendar is set up")
+        save_local_config(dataclasses.replace(load_local_config(), calendar_save=enabled))
+        state.calendar_save = enabled
+        return _write_response(state, state.get_snapshot_dict())
 
     # Serve built UI static files if web/dist exists
     if dist_dir.exists() and (dist_dir / "index.html").exists():

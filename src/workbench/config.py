@@ -37,6 +37,8 @@ class WorkbenchLocalConfig:
     updater_command: str = DEFAULT_UPDATER_COMMAND
     # Calendar sync (calendar_sync.py) is off unless calendar_id names the calendar to tick
     calendar_id: str = ""
+    # The dashboard's "Save to calendar" switch
+    calendar_save: bool = True
     calendar_command: str = DEFAULT_CALENDAR_COMMAND
     calendar_tool_prefix: str = DEFAULT_CALENDAR_TOOL_PREFIX
     calendar_delay_seconds: int = 90
@@ -61,6 +63,7 @@ class WorkbenchLocalConfig:
             f"update_mode = {_fmt_str(self.update_mode)}",
             f"updater_command = {_fmt_str(self.updater_command)}",
             f"calendar_id = {_fmt_str(self.calendar_id)}",
+            f"calendar_save = {'true' if self.calendar_save else 'false'}",
             f"calendar_command = {_fmt_str(self.calendar_command)}",
             f"calendar_tool_prefix = {_fmt_str(self.calendar_tool_prefix)}",
             f"calendar_delay_seconds = {int(self.calendar_delay_seconds)}",
@@ -110,6 +113,7 @@ def load_local_config(
         update_mode=update_mode,
         updater_command=str(data.get("updater_command", DEFAULT_UPDATER_COMMAND)),
         calendar_id=str(data.get("calendar_id", "")),
+        calendar_save=data.get("calendar_save", True) is not False,
         calendar_command=str(data.get("calendar_command", DEFAULT_CALENDAR_COMMAND)),
         calendar_tool_prefix=str(data.get("calendar_tool_prefix", DEFAULT_CALENDAR_TOOL_PREFIX)),
         calendar_delay_seconds=int(data.get("calendar_delay_seconds", 90)),
