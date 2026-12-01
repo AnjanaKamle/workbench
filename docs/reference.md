@@ -218,21 +218,30 @@ Both commands get their prompt on stdin, run in an empty temporary directory, an
 
 ### 3.1 Calendar Sync (optional)
 
-With `calendar_id` set, a running server ticks calendar events (adds `✅ ` to the title) when their item is done and unticks them when it is reopened. A coding agent with a calendar connector reads and edits the events; Workbench takes both from its tool log, not from its reply. Events are never created, moved or deleted.
+With `calendar_id` set, a running server keeps calendar events in step with the projects and learning paths that are switched on for the calendar. A coding agent with a calendar connector reads and edits the events; Workbench takes both from its tool log, not from its reply.
 
-An event takes part when its owner is the calendar and its description has a line `workbench: <id>` or `workbench: <id>/<item-id>`. Events from 14 days back to 60 days ahead are checked. Sessions dated after today are not ticked.
+An event takes part when its owner is the calendar and its description has a line `workbench: <id>` or `workbench: <id>/<item-id>`. An agent that creates such an event also adds the line `workbench-created-by: claude`.
+
+| When | What happens to the entry's events |
+| :--- | :--- |
+| It is on and an item is done | Sessions up to today get `✅ ` in front of the title; later ones are left alone |
+| It is on and an item is reopened | The `✅ ` is removed |
+| It is switched off | Events that have not started and carry `workbench-created-by: claude` are deleted (up to a year ahead). All others stay |
+| It is off | Nothing |
+
+Workbench never creates or moves events.
+
+**Switches.** When `calendar_id` is set, each project and learning path header has **Add to calendar**, and Settings has **Save to calendar**, the starting choice for new ones. Entries that exist when the choices are first saved start off, and changing the default never changes an existing choice. Choices are kept in `~/.workbench/calendar.json` on the server's computer, not in `workbench-data`. The snapshot carries `calendar: {default, entries}`; `POST /api/calendar/default` and `POST /api/calendar/entries/{id}` take `{"enabled": bool}`.
 
 ```toml
 calendar_id = "<calendar id>"                  # empty (the default) turns the sync off
-calendar_save = true                           # the dashboard's Settings > Save to calendar switch
+calendar_save = true                           # Settings > Save to calendar
 calendar_command = "claude -p --model sonnet"  # use a full path if `claude` is not on the server's PATH
-calendar_tool_prefix = "mcp__claude_ai_Google_Calendar__"  # the connector's `list_events` and `update_event`
+calendar_tool_prefix = "mcp__claude_ai_Google_Calendar__"  # the connector's `list_events`, `update_event` and `delete_event`
 calendar_delay_seconds = 90                    # quiet time after the last change before a run
 ```
 
-A run starts after the set of finished items changes and once a day; a failed run is retried after 15 minutes and logged by the server. Each run uses the agent's usage allowance. Changes made outside this server are seen at its next poll. `workbench calendar-sync [--dry-run]` runs it by hand. The server reads these settings when it starts.
-
-When `calendar_id` is set, the snapshot carries `calendar: {enabled}` and the dashboard's Settings menu shows **Save to calendar** (on by default). `POST /api/calendar/enabled` with `{"enabled": bool}` changes it. While off, automatic runs stop; turning it on catches up on changes made meanwhile.
+A run starts after a change that matters to an entry that is on (or was just switched off), and once a day while any entry is on. With nothing on, the agent is not run. A failed run is retried after 15 minutes and logged by the server. Each run uses the agent's usage allowance. Changes made outside this server are seen at its next poll. `workbench calendar-sync [--dry-run]` runs it by hand. The server reads `config.toml` when it starts.
 
 ---
 

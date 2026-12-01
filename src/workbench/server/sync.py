@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from workbench.calendar_choices import CalendarChoices, entry_ids
 from workbench.gitops import (
     GitError,
     clone_repo,
@@ -63,8 +64,9 @@ class ServerState:
             "synced_at": None,
         }
     )
-    # The "Save to calendar" switch; None when no calendar is set up, which hides it
+    # The "Save to calendar" default and the per-entry choices; None when no calendar is set up
     calendar_save: bool | None = None
+    calendar_choices: CalendarChoices | None = None
     last_good_commit: str | None = None
     last_checked_at: str | None = None
     last_error: SyncErrorInfo | None = None
@@ -217,8 +219,13 @@ class ServerState:
         with self._lock:
             out = dict(self.snapshot)
             out.pop("calendar", None)  # a setting of this server, never restored from disk
-            if self.calendar_save is not None:
-                out["calendar"] = {"enabled": self.calendar_save}
+            if self.calendar_save is not None and self.calendar_choices is not None:
+                entries: dict[str, bool] = {}
+                if out.get("commit"):  # nothing counts as new or old before the first sync
+                    ids = entry_ids(out)
+                    known = self.calendar_choices.reconcile(ids, self.calendar_save)
+                    entries = {i: known[i] for i in ids}
+                out["calendar"] = {"default": self.calendar_save, "entries": entries}
             return out
 
 

@@ -25,7 +25,7 @@ import {
   suggestionUrls,
   todayBody,
   todayEnabledUrl,
-  calendarEnabledUrl,
+  calendarUrls,
   todayUrl,
   type SnapshotData,
   type SyncStatus,
@@ -176,8 +176,10 @@ export const pendingKeys = {
   today: "today",
   /** A save of the Today's Work on/off switch is in flight. */
   todayEnabled: "today-enabled",
-  /** A save of the "Save to calendar" switch is in flight. */
-  calendarEnabled: "calendar-enabled",
+  /** A save of the "Save to calendar" default is in flight. */
+  calendarDefault: "calendar-default",
+  /** A save of one project's or learning path's "Add to calendar" switch. */
+  calendarEntry: (id: string) => `calendar-entry:${id}`,
 };
 
 // Text-field shapes accepted by the fields endpoints. "" removes an optional field; name can't be "".
@@ -631,8 +633,10 @@ export interface WorkbenchActions {
    * is kept while it is off. Resolves true on success or when nothing changed.
    */
   setTodayEnabled: (on: boolean) => Promise<boolean>;
-  /** Turn "Save to calendar" on or off (optimistic). Only offered when `snapshot.calendar` exists. */
-  setCalendarEnabled: (on: boolean) => Promise<boolean>;
+  /** Set the "Save to calendar" default for new entries (optimistic). */
+  setCalendarDefault: (on: boolean) => Promise<boolean>;
+  /** Add a project or learning path to the calendar, or take it off (optimistic). */
+  setCalendarEntry: (id: string, on: boolean) => Promise<boolean>;
   /** The shared "apply locally, POST, adopt server result, revert on failure" pattern. */
   optimisticWrite: (write: OptimisticWrite) => Promise<boolean>;
 }
@@ -1280,13 +1284,28 @@ export function createWorkbench(options: CreateWorkbenchOptions = {}): Workbench
     }
   };
 
-  const setCalendarEnabled: WorkbenchActions["setCalendarEnabled"] = (on) =>
+  const withCalendar = (
+    snapshot: SnapshotData,
+    change: (c: NonNullable<SnapshotData["calendar"]>) => NonNullable<SnapshotData["calendar"]>,
+  ): SnapshotData =>
+    snapshot.calendar ? { ...snapshot, calendar: change(snapshot.calendar) } : snapshot;
+
+  const setCalendarDefault: WorkbenchActions["setCalendarDefault"] = (on) =>
     optimisticWrite({
-      key: pendingKeys.calendarEnabled,
-      request: (a) => a.postJson(calendarEnabledUrl, { enabled: on }),
-      apply: (snapshot) => ({ ...snapshot, calendar: { enabled: on } }),
-      revert: (snapshot) => ({ ...snapshot, calendar: { enabled: !on } }),
+      key: pendingKeys.calendarDefault,
+      request: (a) => a.postJson(calendarUrls.default, { enabled: on }),
+      apply: (s) => withCalendar(s, (c) => ({ ...c, default: on })),
+      revert: (s) => withCalendar(s, (c) => ({ ...c, default: !on })),
       failureMessage: `Could not turn Save to calendar ${on ? "on" : "off"} — reverted.`,
+    });
+
+  const setCalendarEntry: WorkbenchActions["setCalendarEntry"] = (id, on) =>
+    optimisticWrite({
+      key: pendingKeys.calendarEntry(id),
+      request: (a) => a.postJson(calendarUrls.entry(id), { enabled: on }),
+      apply: (s) => withCalendar(s, (c) => ({ ...c, entries: { ...c.entries, [id]: on } })),
+      revert: (s) => withCalendar(s, (c) => ({ ...c, entries: { ...c.entries, [id]: !on } })),
+      failureMessage: "Could not change Add to calendar — reverted.",
     });
 
   const addToToday: WorkbenchActions["addToToday"] = async (entry) => {
@@ -1352,7 +1371,8 @@ export function createWorkbench(options: CreateWorkbenchOptions = {}): Workbench
     removeFromToday,
     setTodayEntries,
     setTodayEnabled,
-    setCalendarEnabled,
+    setCalendarDefault,
+    setCalendarEntry,
     dismissError: () => setState((s) => (s.lastError ? { ...s, lastError: null } : s)),
     optimisticWrite,
   };

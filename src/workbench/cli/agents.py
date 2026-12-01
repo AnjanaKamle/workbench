@@ -18,6 +18,7 @@ from workbench.agents.hooks import (
     mark_repo_seen,
     set_repo_focus,
 )
+from workbench.calendar_choices import CalendarChoices, entry_ids
 from workbench.cli._common import (
     _fail,
     _get_data_repo_dir,
@@ -70,7 +71,7 @@ def cmd_hook_check(
 def cmd_calendar_sync(
     dry_run: bool = typer.Option(False, "--dry-run", help="Read the calendar; change nothing"),
 ) -> None:
-    """Tick or untick tagged calendar events to match Workbench (needs calendar_id in config.toml)."""
+    """Bring tagged calendar events in step with Workbench (needs calendar_id in config.toml)."""
     cfg = load_local_config()
     if not cfg.calendar_id:
         _fail("calendar sync is off: set calendar_id in ~/.workbench/config.toml.")
@@ -79,13 +80,18 @@ def cmd_calendar_sync(
         fetch_origin(data_dir, branch=cfg.branch)
         run_git(["reset", "--hard", f"origin/{cfg.branch}"], cwd=data_dir)
         snapshot = calendar_sync.read_snapshot(data_dir)
-        changes = calendar_sync.sync(cfg, snapshot, dry_run=dry_run)
+        choices = CalendarChoices(get_workbench_dir() / "calendar.json")
+        choices.reconcile(entry_ids(snapshot), cfg.calendar_save)
+        included, removed = choices.pending()
+        changes = calendar_sync.sync(cfg, snapshot, included, removed, dry_run=dry_run)
+        if not dry_run:
+            choices.removed(removed)
     except (GitError, calendar_sync.CalendarSyncError) as exc:
         _fail(f"calendar sync failed: {exc}")
     verb = "Would change" if dry_run else "Changed"
     typer.echo(f"{verb} {len(changes)} event(s).")
     for change in changes:
-        typer.echo(f"  {change.title}")
+        typer.echo(f"  {'remove: ' if change.delete else ''}{change.title}")
 
 
 # Give the agent time to finish writing its transcript after the Stop hook fired

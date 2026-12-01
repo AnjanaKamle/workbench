@@ -37,7 +37,7 @@ class WorkbenchLocalConfig:
     updater_command: str = DEFAULT_UPDATER_COMMAND
     # Calendar sync (calendar_sync.py) is off unless calendar_id names the calendar to tick
     calendar_id: str = ""
-    # The dashboard's "Save to calendar" switch
+    # "Save to calendar" in Settings: whether new projects and learning paths start switched on
     calendar_save: bool = True
     calendar_command: str = DEFAULT_CALENDAR_COMMAND
     calendar_tool_prefix: str = DEFAULT_CALENDAR_TOOL_PREFIX

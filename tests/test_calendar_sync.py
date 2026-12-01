@@ -11,12 +11,16 @@ from fastapi.testclient import TestClient
 
 from workbench import calendar_sync as cs
 from workbench.agents import updater
+from workbench.calendar_choices import CalendarChoices
 from workbench.config import WorkbenchLocalConfig, load_local_config, save_local_config
 from workbench.server.app import create_app
 from workbench.server.sync import ServerState
 
 CAL = "demo-calendar"
 TODAY = datetime.date(2026, 1, 10)
+NOW = datetime.datetime(2026, 1, 10, 12, 0, tzinfo=datetime.UTC)
+ON = {"french", "robot"}
+AGENT_MADE = "workbench: french/past\nworkbench-created-by: claude"
 CFG = WorkbenchLocalConfig(calendar_id=CAL, calendar_delay_seconds=60)
 SNAPSHOT = {
     "commit": "abc1234",
@@ -65,7 +69,7 @@ def test_plan_ticks_finished_and_unticks_reopened():
         event("c", "✅ Past tense"),
         event("d", "Arm", tag="robot/arm"),
     ]
-    assert cs.plan_changes(events, {"french/past"}, CAL, TODAY) == [
+    assert cs.plan_changes(events, {"french/past"}, CAL, NOW, ON) == [
         cs.Change("a", "✅ Past tense"),
         cs.Change("b", "Arm"),
     ]
@@ -82,7 +86,7 @@ def test_plan_ticks_finished_and_unticks_reopened():
     ],
 )
 def test_plan_leaves_other_events_alone(skipped):
-    assert cs.plan_changes([skipped], {"french/past"}, CAL, TODAY) == []
+    assert cs.plan_changes([skipped], {"french/past"}, CAL, NOW, ON) == []
 
 
 def log_of(*calls, text="OK"):
@@ -129,7 +133,7 @@ def test_sync_reads_then_edits_with_one_tool_each(monkeypatch):
         log_of(("list_events", list_args(), {"events": [event("a", "Past tense")]})),
         log_of(("update_event", edit_args(), {"summary": "✅ Past tense"})),
     )
-    assert cs.sync(CFG, SNAPSHOT, today=TODAY) == [cs.Change("a", "✅ Past tense")]
+    assert cs.sync(CFG, SNAPSHOT, ON, now=NOW) == [cs.Change("a", "✅ Past tense")]
     assert "list_events" in commands[0] and "update_event" not in commands[0]
     assert "update_event" in commands[1] and "delete_event" not in commands[1]
 
@@ -152,7 +156,7 @@ def test_sync_fails_without_proof(monkeypatch, edit_log):
         edit_log,
     )
     with pytest.raises(cs.CalendarSyncError):
-        cs.sync(CFG, SNAPSHOT, today=TODAY)
+        cs.sync(CFG, SNAPSHOT, ON, now=NOW)
 
 
 @pytest.mark.parametrize(
@@ -166,7 +170,7 @@ def test_sync_fails_without_proof(monkeypatch, edit_log):
 def test_unproven_or_partial_read_fails(monkeypatch, read_log):
     fake_agent(monkeypatch, read_log)
     with pytest.raises(cs.CalendarSyncError):
-        cs.sync(CFG, SNAPSHOT, today=TODAY)
+        cs.sync(CFG, SNAPSHOT, ON, now=NOW)
 
 
 def test_dry_run_never_edits(monkeypatch):
@@ -174,38 +178,135 @@ def test_dry_run_never_edits(monkeypatch):
         monkeypatch,
         log_of(("list_events", list_args(), {"events": [event("a", "Past tense")]})),
     )
-    assert len(cs.sync(CFG, SNAPSHOT, today=TODAY, dry_run=True)) == 1
+    assert len(cs.sync(CFG, SNAPSHOT, ON, now=NOW, dry_run=True)) == 1
     assert len(commands) == 1
+
+
+def test_plan_ignores_entries_that_are_off():
+    events = [event("a", "Past tense"), event("b", "✅ Arm", tag="robot/arm")]
+    assert cs.plan_changes(events, {"french/past"}, CAL, NOW, set()) == []
+
+
+def test_switching_off_removes_only_upcoming_agent_made_events():
+    def made(event_id, day, description=AGENT_MADE, **extra):
+        return event(event_id, event_id, day=day, description=description, **extra)
+
+    events = [
+        made("later-day", "2026-01-12"),
+        made("later-today", "2026-01-10"),  # 18:00+05:30 is 12:30 UTC, after NOW
+        made("past", "2026-01-09"),
+        made("by-hand", "2026-01-12", description="workbench: french/past"),
+        made("invite", "2026-01-12", organizer={"email": "someone@example.com"}),
+        made("undated", "2026-01-12", start={}),
+    ]
+    changes = cs.plan_changes(events, set(), CAL, NOW, set(), {"french"})
+    assert [(c.event_id, c.delete) for c in changes] == [
+        ("later-day", True),
+        ("later-today", True),
+    ]
+
+
+def test_nothing_on_the_calendar_never_runs_the_agent(monkeypatch):
+    commands = fake_agent(monkeypatch)
+    assert cs.sync(CFG, SNAPSHOT, set(), now=NOW) == []
+    assert commands == []
+
+
+def removal_logs(delete_result, delete_id="a"):
+    listing = {**list_args(), "endTime": "2027-01-10T00:00:00"}
+    found = event("a", "Past tense", day="2026-01-12", description=AGENT_MADE)
+    gone = {"calendarId": CAL, "eventId": delete_id, "notificationLevel": "NONE"}
+    return (
+        log_of(("list_events", listing, {"events": [found]})),
+        log_of(("delete_event", gone, delete_result)),
+    )
+
+
+def test_removal_is_confirmed_from_the_log(monkeypatch):
+    commands = fake_agent(monkeypatch, *removal_logs({"id": "a", "status": "cancelled"}))
+    assert cs.sync(CFG, SNAPSHOT, set(), {"french"}, now=NOW)[0].delete
+    assert "delete_event" in commands[1] and "update_event" not in commands[1]
+
+
+@pytest.mark.parametrize(
+    "logs",
+    [
+        removal_logs({"id": "a", "status": "confirmed"}),
+        removal_logs({"status": "cancelled"}, "zzz"),
+    ],
+)
+def test_unproven_or_unexpected_removal_fails(monkeypatch, logs):
+    fake_agent(monkeypatch, *logs)
+    with pytest.raises(cs.CalendarSyncError):
+        cs.sync(CFG, SNAPSHOT, set(), {"french"}, now=NOW)
+
+
+def test_choices_old_off_new_follow_default_and_then_stick(tmp_path: Path):
+    choices = CalendarChoices(tmp_path / "calendar.json")
+    assert choices.reconcile(["old"], default=True) == {"old": False}
+    assert choices.reconcile(["old", "new-on"], default=True)["new-on"] is True
+    later = choices.reconcile(["old", "new-on", "new-off"], default=False)
+    assert later == {"old": False, "new-on": True, "new-off": False}
+    choices.set("old", True)
+    choices.set("new-off", False)  # already off: nothing to remove
+    assert choices.pending() == ({"old", "new-on"}, set())
+    choices.set("new-on", False)
+    assert choices.pending() == ({"old"}, {"new-on"})
+    choices.set("new-on", True)  # undone before a sync ran
+    assert choices.pending() == ({"old", "new-on"}, set())
+    choices.set("new-on", False)
+    choices.removed({"new-on"})
+    assert choices.pending() == ({"old"}, set())
 
 
 def test_worker_waits_batches_retries_and_remembers(tmp_path: Path):
     now, runs, failing = [0.0], [], [True]
+    choices = CalendarChoices(tmp_path / "calendar.json")
+    choices.reconcile(["french"], default=False)
 
-    def run(cfg, snapshot, today):
-        runs.append(now[0])
+    def run(cfg, snapshot, included, removed):
+        runs.append((set(included), set(removed)))
         if failing[0]:
             raise cs.CalendarSyncError("offline")
         return []
 
     def worker():
         return cs.CalendarSyncWorker(
-            CFG, lambda: SNAPSHOT, tmp_path / "synced", run, lambda: now[0], lambda: TODAY
+            CFG,
+            lambda: SNAPSHOT,
+            choices,
+            tmp_path / "synced",
+            run,
+            lambda: now[0],
+            lambda: TODAY,
         )
 
+    def later(w, seconds=61):
+        w.tick()
+        now[0] += seconds
+        return w.tick()
+
     first = worker()
-    assert not first.tick() and runs == []  # waits for more marks
-    now[0] = 61
+    assert not later(first) and runs == []  # nothing is on the calendar
+    choices.set("french", True)
+    assert not first.tick() and runs == []  # waits for more changes
+    now[0] += 61
     assert not first.tick() and len(runs) == 1  # fails
-    now[0] = 70
+    now[0] += 9
     assert not first.tick() and len(runs) == 1  # not retried at once
     failing[0] = False
-    now[0] = 61 + cs.RETRY_SECONDS
+    now[0] += cs.RETRY_SECONDS
     assert first.tick() and len(runs) == 2
     assert not first.tick() and len(runs) == 2  # nothing changed
-    restarted = worker()
-    restarted.tick()
-    now[0] += 61
-    assert not restarted.tick() and len(runs) == 2
+    assert not later(worker()) and len(runs) == 2  # remembered across restarts
+
+    choices.set("french", False)
+    failing[0] = True
+    assert not later(first) and choices.pending()[1] == {"french"}  # kept until it works
+    failing[0] = False
+    now[0] += cs.RETRY_SECONDS
+    assert first.tick() and runs[-1] == (set(), {"french"})
+    assert choices.pending() == (set(), set())
 
 
 def test_config_round_trip_and_off_by_default(tmp_path: Path):
@@ -214,61 +315,49 @@ def test_config_round_trip_and_off_by_default(tmp_path: Path):
     assert load_local_config(home_dir=tmp_path) == CFG
 
 
-def test_worker_does_nothing_while_switched_off(tmp_path: Path):
-    now, runs, on = [0.0], [], [False]
-
-    def run(cfg, snapshot, today):
-        runs.append(now[0])
-        return []
-
-    worker = cs.CalendarSyncWorker(
-        CFG,
-        lambda: SNAPSHOT,
-        tmp_path / "synced",
-        run,
-        lambda: now[0],
-        lambda: TODAY,
-        enabled=lambda: on[0],
-    )
-    worker.tick()
-    now[0] = 61
-    assert not worker.tick() and runs == []
-    on[0] = True
-    worker.tick()  # catches up after the usual quiet time
-    now[0] = 122
-    worker.tick()
-    assert runs == [122]
-
-
-def switch_client(tmp_path: Path):
+def switch_client(tmp_path: Path, *ids: str):
     state = ServerState(remote_url="", state_dir=tmp_path / "state")
+    state.snapshot = {
+        "commit": "abc1234",
+        "projects": [{"id": i} for i in ids],
+        "learning": [],
+    }
     app = create_app(state=state, enable_background_loop=False)
-    return TestClient(app)
+    return state, TestClient(app)
 
 
-def post_switch(client, body, headers=None):
-    return client.post(
-        "/api/calendar/enabled",
-        json=body,
-        headers={"X-Workbench": "1"} if headers is None else headers,
-    )
+def post(client, url, body, headers=None):
+    return client.post(url, json=body, headers={"X-Workbench": "1"} if headers is None else headers)
 
 
-def test_switch_is_on_by_default_and_remembered(tmp_path: Path):
+def test_default_applies_to_new_entries_only_and_choices_persist(tmp_path: Path):
     save_local_config(CFG)
-    with switch_client(tmp_path) as client:
-        assert client.get("/api/snapshot").json()["calendar"] == {"enabled": True}
-        answer = post_switch(client, {"enabled": False})
-        assert answer.json()["snapshot"]["calendar"] == {"enabled": False}
-        assert post_switch(client, {"enabled": "no"}).status_code == 400
-        assert post_switch(client, {"enabled": True}, headers={}).status_code == 403
+    state, client = switch_client(tmp_path, "old")
+    with client:
+        calendar = client.get("/api/snapshot").json()["calendar"]
+        assert calendar == {"default": True, "entries": {"old": False}}
+        state.snapshot["projects"].append({"id": "made-while-on"})
+        # Changing the default must not change an entry that already exists
+        answer = post(client, "/api/calendar/default", {"enabled": False}).json()
+        assert answer["snapshot"]["calendar"]["entries"] == {"old": False, "made-while-on": True}
+        state.snapshot["projects"].append({"id": "made-while-off"})
+        entries = client.get("/api/snapshot").json()["calendar"]["entries"]
+        assert entries["made-while-off"] is False and entries["made-while-on"] is True
+        answer = post(client, "/api/calendar/entries/old", {"enabled": True}).json()
+        assert answer["snapshot"]["calendar"]["entries"]["old"] is True
+        assert post(client, "/api/calendar/entries/nope", {"enabled": True}).status_code == 404
+        assert post(client, "/api/calendar/entries/old", {"enabled": "no"}).status_code == 400
+        assert post(client, "/api/calendar/default", {"enabled": True}, {}).status_code == 403
     saved = load_local_config()
     assert saved.calendar_save is False and saved.calendar_id == CAL
-    with switch_client(tmp_path) as client:
-        assert client.get("/api/snapshot").json()["calendar"] == {"enabled": False}
+    _, client = switch_client(tmp_path, "old")
+    with client:
+        assert client.get("/api/snapshot").json()["calendar"]["entries"] == {"old": True}
 
 
-def test_switch_is_hidden_without_a_calendar(tmp_path: Path):
-    with switch_client(tmp_path) as client:
+def test_switches_are_hidden_without_a_calendar(tmp_path: Path):
+    _, client = switch_client(tmp_path, "old")
+    with client:
         assert "calendar" not in client.get("/api/snapshot").json()
-        assert post_switch(client, {"enabled": True}).status_code == 404
+        assert post(client, "/api/calendar/default", {"enabled": True}).status_code == 404
+        assert post(client, "/api/calendar/entries/old", {"enabled": True}).status_code == 404

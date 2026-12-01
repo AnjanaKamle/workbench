@@ -92,7 +92,7 @@ export {
   suggestionUrls,
   todayUrl,
   todayEnabledUrl,
-  calendarEnabledUrl,
+  calendarUrls,
   todayBody,
   type SnapshotData,
   type SyncStatus,
