@@ -216,6 +216,23 @@ Both commands get their prompt on stdin, run in an empty temporary directory, an
 
 ---
 
+### 3.1 Calendar Sync (optional)
+
+With `calendar_id` set, a running server ticks calendar events (adds `✅ ` to the title) when their item is done and unticks them when it is reopened. A coding agent with a calendar connector reads and edits the events; Workbench takes both from its tool log, not from its reply. Events are never created, moved or deleted.
+
+An event takes part when its owner is the calendar and its description has a line `workbench: <id>` or `workbench: <id>/<item-id>`. Events from 14 days back to 60 days ahead are checked. Sessions dated after today are not ticked.
+
+```toml
+calendar_id = "<calendar id>"                  # empty (the default) turns the sync off
+calendar_command = "claude -p --model sonnet"  # use a full path if `claude` is not on the server's PATH
+calendar_tool_prefix = "mcp__claude_ai_Google_Calendar__"  # the connector's `list_events` and `update_event`
+calendar_delay_seconds = 90                    # quiet time after the last change before a run
+```
+
+A run starts after the set of finished items changes and once a day; a failed run is retried after 15 minutes and logged by the server. Each run uses the agent's usage allowance. Changes made outside this server are seen at its next poll. `workbench calendar-sync [--dry-run]` runs it by hand. The server reads these settings when it starts.
+
+---
+
 ## 4. Server Environment Variables
 
 Read by `create_app()` in [`src/workbench/server/app.py`](../src/workbench/server/app.py), except `WORKBENCH_BIND`, `WORKBENCH_PORT` and `WORKBENCH_VERSION`, which only the Docker files ([`packaging/docker/Dockerfile`](../packaging/docker/Dockerfile), [`docker-compose.yml`](../docker-compose.yml)) and the demo use; `workbench serve` takes `--host` and `--port` instead.

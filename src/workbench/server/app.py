@@ -15,6 +15,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from workbench.calendar_sync import CalendarSyncWorker
+from workbench.config import load_local_config
 from workbench.discovery.github import run_github_discovery
 from workbench.server.agent_api import create_agent_app
 from workbench.server.agent_socket import AgentSocketServer, agent_socket_settings_from_env
@@ -206,10 +208,20 @@ def create_app(
         if enable_background_loop and interval > 0:
             bg_task = asyncio.create_task(_poll_loop())
 
+        calendar_worker: CalendarSyncWorker | None = None
+        local_cfg = load_local_config()
+        if enable_background_loop and local_cfg.calendar_id:
+            calendar_worker = CalendarSyncWorker(
+                local_cfg, state.get_snapshot_dict, state.state_dir / "calendar-synced"
+            )
+            calendar_worker.start()
+
         try:
             yield
         finally:
             stop_event.set()
+            if calendar_worker:
+                calendar_worker.stop()
             if bg_task:
                 bg_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import typer
 
-from workbench import commitmsg
+from workbench import calendar_sync, commitmsg
 from workbench.agents import updater
 from workbench.agents.hooks import (
     evaluate_hook_input,
@@ -26,7 +26,13 @@ from workbench.cli._common import (
     _push_worktree,
 )
 from workbench.config import get_workbench_dir, load_local_config
-from workbench.gitops import get_repo_toplevel, remove_worktree, run_git
+from workbench.gitops import (
+    GitError,
+    fetch_origin,
+    get_repo_toplevel,
+    remove_worktree,
+    run_git,
+)
 from workbench.identity import (
     AmbiguousRepoIdentityError,
     find_project_for_repo,
@@ -58,6 +64,28 @@ def cmd_hook_check(
     out = evaluate_hook_input(stdin_text)
     if out:
         typer.echo(out)
+
+
+@app.command("calendar-sync")
+def cmd_calendar_sync(
+    dry_run: bool = typer.Option(False, "--dry-run", help="Read the calendar; change nothing"),
+) -> None:
+    """Tick or untick tagged calendar events to match Workbench (needs calendar_id in config.toml)."""
+    cfg = load_local_config()
+    if not cfg.calendar_id:
+        _fail("calendar sync is off: set calendar_id in ~/.workbench/config.toml.")
+    data_dir = _get_data_repo_dir()
+    try:
+        fetch_origin(data_dir, branch=cfg.branch)
+        run_git(["reset", "--hard", f"origin/{cfg.branch}"], cwd=data_dir)
+        snapshot = calendar_sync.read_snapshot(data_dir)
+        changes = calendar_sync.sync(cfg, snapshot, dry_run=dry_run)
+    except (GitError, calendar_sync.CalendarSyncError) as exc:
+        _fail(f"calendar sync failed: {exc}")
+    verb = "Would change" if dry_run else "Changed"
+    typer.echo(f"{verb} {len(changes)} event(s).")
+    for change in changes:
+        typer.echo(f"  {change.title}")
 
 
 # Give the agent time to finish writing its transcript after the Stop hook fired

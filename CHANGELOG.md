@@ -6,6 +6,10 @@ Each release on [GitHub Releases](https://github.com/user7217/workbench/releases
 
 ## [Unreleased]
 
+### Added
+
+- **Calendar sync (optional, off by default):** with `calendar_id` in `config.toml`, the server ticks and unticks tagged calendar events as items are finished or reopened, using a coding agent with a calendar connector and checking its tool log. `workbench calendar-sync` runs it by hand ([docs/reference.md](docs/reference.md)).
+
 ## [0.5.0] - 2026-12-01
 
 ### Added
