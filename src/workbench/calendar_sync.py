@@ -429,7 +429,8 @@ def sync(
     events = read_events(cfg, moment.date(), DAYS_AHEAD_TO_REMOVE if removed else DAYS_AHEAD)
     changes = plan_changes(events, done_refs(snapshot), cfg.calendar_id, moment, included, removed)
     props = choices.properties() if choices else {}
-    dirty = (choices.dirty() & included) if choices else set()
+    waiting = choices.dirty() if choices else set()
+    dirty = waiting & included
     changes += plan_properties(events, props, dirty, cfg.calendar_id, moment)
     if not dry_run:
         if retitles := [c for c in changes if not c.delete and not c.fields]:
@@ -439,11 +440,9 @@ def sync(
         if deletions := [c for c in changes if c.delete]:
             delete_events(cfg, deletions)
         if choices:
-            # Entries switched off or with no event yet keep what was typed, for scheduling
-            observed = observe_properties(
-                events, props, choices.dirty(), included, cfg.calendar_id, moment
-            )
-            choices.synced(choices.dirty(), observed)
+            # Details of an entry with no event yet stay as typed, for when it is scheduled
+            observed = observe_properties(events, props, waiting, included, cfg.calendar_id, moment)
+            choices.synced({i: props[i] for i in waiting if i in props}, observed)
     return changes
 
 

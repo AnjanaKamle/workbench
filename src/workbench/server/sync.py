@@ -228,7 +228,9 @@ class ServerState:
                 out["calendar"] = {
                     "default": self.calendar_save,
                     "entries": entries,
-                    "properties": self.calendar_choices.properties() if entries else {},
+                    "properties": {
+                        i: p for i, p in self.calendar_choices.properties().items() if i in entries
+                    },
                 }
             return out
 

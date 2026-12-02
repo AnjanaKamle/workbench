@@ -140,13 +140,16 @@ class CalendarChoices:
         with self._lock:
             return set((self._load() or self._empty())["dirty"])
 
-    def synced(self, written: Iterable[str], observed: dict[str, dict]) -> None:
-        """After a sync: `written` details reached the calendar; `observed` ones came from it."""
+    def synced(self, written: dict[str, dict], observed: dict[str, dict]) -> None:
+        """After a sync: the `written` details (entry id to details) reached the calendar, and
+        `observed` ones came from it. Details changed while the sync ran stay waiting."""
         with self._lock:
             state = self._load()
             if not state:
                 return
-            state["dirty"] -= set(written)
+            for entry_id, props in written.items():
+                if state["properties"].get(entry_id) == props:
+                    state["dirty"].discard(entry_id)
             for entry_id, props in observed.items():
                 if entry_id not in state["dirty"] and (p := clean_properties(props)):
                     state["properties"][entry_id] = p

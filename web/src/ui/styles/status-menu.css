@@ -97,6 +97,6 @@
 
 .header-status-control {
   margin-left: auto;
-  flex-shrink: 1;
+  flex-shrink: 0;
   align-self: flex-start;
 }

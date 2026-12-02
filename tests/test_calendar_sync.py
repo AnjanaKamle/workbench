@@ -494,3 +494,33 @@ def test_properties_endpoint_validates_and_shows_them(tmp_path: Path):
         assert post(client, path, PROPS, {}).status_code == 403
         answer = post(client, path, PROPS).json()
         assert answer["snapshot"]["calendar"]["properties"] == {"old": PROPS}
+
+
+def test_details_changed_during_a_sync_stay_waiting(tmp_path: Path):
+    choices = CalendarChoices(tmp_path / "calendar.json")
+    choices.reconcile(["french"], True)
+    choices.set_properties("french", PROPS)
+    written = {"french": PROPS}
+    newer = {**PROPS, "start": "20:00", "end": "21:00"}
+    choices.set_properties("french", newer)  # typed while the sync was running
+    choices.synced(written, {})
+    assert choices.dirty() == {"french"}
+    choices.synced({"french": newer}, {})
+    assert choices.dirty() == set()
+
+
+def test_cli_passes_the_choices_so_properties_are_written(monkeypatch, tmp_path: Path):
+    from typer.testing import CliRunner
+
+    from workbench.cli import agents
+
+    save_local_config(CFG)
+    seen = {}
+    monkeypatch.setattr(agents, "_get_data_repo_dir", lambda: tmp_path)
+    monkeypatch.setattr(agents, "fetch_origin", lambda *a, **k: None)
+    monkeypatch.setattr(agents, "run_git", lambda *a, **k: None)
+    monkeypatch.setattr(cs, "read_snapshot", lambda d: SNAPSHOT)
+    monkeypatch.setattr(cs, "sync", lambda *a, **k: seen.update(k) or [])
+    result = CliRunner().invoke(agents.app, ["calendar-sync", "--dry-run"])
+    assert result.exit_code == 0, result.output
+    assert isinstance(seen["choices"], CalendarChoices)

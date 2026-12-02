@@ -244,3 +244,10 @@ fieldset.calendar-props-days {
   font-size: 12px;
   color: var(--text-muted);
 }
+
+/* The header controls wrap instead of overflowing when Add to calendar makes the row crowded */
+.header-status-control {
+  flex-shrink: 1;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}

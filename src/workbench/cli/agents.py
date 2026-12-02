@@ -83,7 +83,9 @@ def cmd_calendar_sync(
         choices = CalendarChoices(get_workbench_dir() / "calendar.json")
         choices.reconcile(entry_ids(snapshot), cfg.calendar_save)
         included, removed = choices.pending()
-        changes = calendar_sync.sync(cfg, snapshot, included, removed, dry_run=dry_run)
+        changes = calendar_sync.sync(
+            cfg, snapshot, included, removed, dry_run=dry_run, choices=choices
+        )
         if not dry_run:
             choices.removed(removed)
     except (GitError, calendar_sync.CalendarSyncError) as exc:
