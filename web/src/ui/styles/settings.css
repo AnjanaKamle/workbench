@@ -251,3 +251,34 @@ fieldset.calendar-props-days {
   flex-wrap: wrap;
   justify-content: flex-end;
 }
+
+/* The 24-hour time field: two digit boxes inside one input-looking frame */
+.calendar-time {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.calendar-time input {
+  width: 2.4em;
+  padding: 0;
+  font: inherit;
+  text-align: center;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  outline: 0;
+}
+
+.calendar-time:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* A small note under the header controls: when this is on the calendar */
+.calendar-when {
+  flex-basis: 100%;
+  text-align: right;
+  font-size: 11px;
+  color: var(--text-quiet);
+}

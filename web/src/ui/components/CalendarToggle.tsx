@@ -5,7 +5,7 @@
 import { useState } from "react";
 import { useWorkbench, pendingKeys } from "@workbench-core";
 import { Dialog } from "./Editing";
-import { CalendarPropertiesDialog } from "./CalendarProperties";
+import { CalendarPropertiesDialog, describeSchedule } from "./CalendarProperties";
 
 export function CalendarToggle({ id, subject }: { id: string; subject: string }) {
   const wb = useWorkbench();
@@ -44,6 +44,11 @@ export function CalendarToggle({ id, subject }: { id: string; subject: string })
         >
           Properties
         </button>
+      )}
+      {on && saved && (
+        <span className="calendar-when" data-testid={`calendar-when-${id}`}>
+          {describeSchedule(saved)}
+        </span>
       )}
       {properties && (
         <CalendarPropertiesDialog

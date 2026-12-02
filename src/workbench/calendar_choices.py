@@ -19,6 +19,8 @@ import threading
 from collections.abc import Iterable
 from pathlib import Path
 
+# How far from today a date may be (the web UI allows the same: YEARS_AHEAD in CalendarProperties)
+MAX_YEARS_AHEAD = 5
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 TIME_RE = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 # Lines the sync reads: never let a typed description carry them
@@ -36,10 +38,19 @@ def clean_properties(raw: object) -> dict | None:
     if not (TIME_RE.fullmatch(start) and TIME_RE.fullmatch(end)) or end <= start:
         return None
     date = raw.get("date") or datetime.date.today().isoformat()  # the day it starts: today if unset
+    today = datetime.date.today()
     try:
-        date = datetime.date.fromisoformat(str(date)).isoformat()
+        day = datetime.date.fromisoformat(str(date))
     except ValueError:
         return None
+    # Not long past (a saved date stays valid for a while) and not absurdly far ahead
+    if (
+        not today - datetime.timedelta(days=366)
+        <= day
+        <= today + datetime.timedelta(days=366 * MAX_YEARS_AHEAD)
+    ):
+        return None
+    date = day.isoformat()
     days = raw.get("days", [])
     if not isinstance(days, list) or any(d not in DAYS for d in days):
         return None
