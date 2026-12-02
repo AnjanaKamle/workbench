@@ -252,27 +252,47 @@ fieldset.calendar-props-days {
   justify-content: flex-end;
 }
 
-/* The 24-hour time field: two digit boxes inside one input-looking frame */
+/* The 24-hour time field: a box that opens a list of quarter hours */
 .calendar-time {
-  display: flex;
-  align-items: center;
-  gap: 2px;
+  position: relative;
 }
 
-.calendar-time input {
-  width: 2.4em;
-  padding: 0;
+.calendar-time-list {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  max-height: 220px;
+  margin-top: 4px;
+  overflow-y: auto;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.calendar-time-list button {
+  display: block;
+  width: 100%;
+  padding: 8px 12px;
   font: inherit;
-  text-align: center;
-  color: inherit;
+  font-size: 13px;
+  text-align: left;
+  color: var(--text-primary);
   background: transparent;
   border: 0;
-  outline: 0;
+  cursor: pointer;
 }
 
-.calendar-time:focus-within {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+.calendar-time-list button:hover,
+.calendar-time-list button.is-active {
+  background: var(--bg-panel);
+}
+
+.calendar-time-list button[aria-selected="true"] {
+  background: var(--accent-strong);
+  color: #fff;
 }
 
 /* A small note under the header controls: when this is on the calendar */

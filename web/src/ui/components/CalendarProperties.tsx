@@ -3,7 +3,7 @@
  * study blocks happen, plus an optional location and description. The time is required.
  * They are written to its upcoming events, and read back from the calendar after a change there.
  */
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CalendarProperties } from "@workbench-core";
 import { Dialog } from "./Editing";
 
@@ -46,76 +46,140 @@ export function describeSchedule(p: CalendarProperties): string {
   return [day, `${p.start}–${p.end}`, days].filter(Boolean).join(" · ");
 }
 
+/** Every quarter of an hour of the day, "00:00" to "23:45" */
+const SLOTS = Array.from(
+  { length: 96 },
+  (_, i) => `${two(Math.floor(i / 4))}:${two((i % 4) * 15)}`,
+);
+
+/** What is typed so far as "HH:MM", or null if the next key would make an hour or minute too big. */
+function typedTime(raw: string): string | null {
+  const digits = raw.replace(/\D/g, "").slice(0, 4);
+  if (digits.length >= 2 && Number(digits.slice(0, 2)) > 23) return null;
+  if (digits.length >= 3 && Number(digits[2]) > 5) return null;
+  return digits.length > 2 ? `${digits.slice(0, 2)}:${digits.slice(2)}` : digits;
+}
+
+/** "9" -> "09:00", "930" -> "09:30"; anything not yet a whole time is left as it is. */
+function finishedTime(text: string): string {
+  const digits = text.replace(/\D/g, "");
+  if (digits.length === 0 || digits.length === 4) return text;
+  if (digits.length <= 2) return `${digits.padStart(2, "0")}:00`;
+  return `${digits.padStart(2, "0").slice(0, 2)}:${digits.slice(2).padEnd(2, "0")}`.replace(
+    /^(\d)(\d):(\d)(\d)$/,
+    "$1$2:$3$4",
+  );
+}
+
 /**
- * A time on the 24-hour clock: hours 00-23 and minutes 00-59, typed as digits. A key that would
- * make an hour or minute out of range is ignored. Reports "HH:MM", or "" until both are complete.
+ * A time on the 24-hour clock, typed as HH:MM or picked from a list of quarter hours that opens
+ * when the box is clicked. Hours are 00-23 and minutes 00-59: a key that would break that is
+ * ignored. `after` hides the times that are not later than it (for an end). Reports "HH:MM", or
+ * "" until the time is complete.
  */
 function TimeField({
   label,
   testId,
   value,
+  after,
   onChange,
 }: {
   label: string;
   testId: string;
   value: string;
+  after?: string;
   onChange: (value: string) => void;
 }) {
-  const [hours, setHours] = useState(value.slice(0, 2));
-  const [minutes, setMinutes] = useState(value.slice(3, 5));
-  const minutesRef = useRef<HTMLInputElement>(null);
-  const report = (h: string, m: string) =>
-    onChange(h.length === 2 && m.length === 2 ? `${h}:${m}` : "");
-  const digits = (raw: string, max: number, previous: string) => {
-    const next = raw.replace(/\D/g, "").slice(0, 2);
-    return next.length === 2 && Number(next) > max ? previous : next;
+  const [text, setText] = useState(value);
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(-1);
+  const list = useRef<HTMLDivElement>(null);
+  const options = after ? SLOTS.filter((t) => t > after) : SLOTS;
+  const complete = (t: string) => (/^\d\d:\d\d$/.test(t) ? t : "");
+
+  const choose = (time: string) => {
+    setText(time);
+    onChange(time);
+    setOpen(false);
   };
 
+  // Show the chosen time (or mid-morning, when there is none) in the middle of the list when it
+  // opens; what is current is read through a ref so that typing does not scroll it again
+  const current = useRef({ text, options });
+  current.current = { text, options };
+  useEffect(() => {
+    if (!open || !list.current) return;
+    const { text: now, options: shown } = current.current;
+    const at = Math.max(shown.indexOf(now) >= 0 ? shown.indexOf(now) : shown.indexOf("09:00"), 0);
+    const row = list.current.children[at] as HTMLElement | undefined;
+    if (row) list.current.scrollTop = row.offsetTop - list.current.clientHeight / 2;
+  }, [open]);
+
   return (
-    <label>
+    <label className="calendar-time">
       <span>{label}</span>
-      <span className="edit-input calendar-time">
-        <input
-          inputMode="numeric"
-          placeholder="HH"
-          aria-label={`${label}: hour (00 to 23)`}
-          data-testid={`${testId}-hour`}
-          value={hours}
-          onChange={(e) => {
-            const h = digits(e.target.value, 23, hours);
-            setHours(h);
-            report(h, minutes);
-            if (h.length === 2 && h !== hours) minutesRef.current?.focus();
-          }}
-          onBlur={(e) => {
-            // Read the box, not the state: focus moves on before the state has caught up
-            const typed = e.currentTarget.value;
-            const h = typed.length === 1 ? `0${typed}` : typed;
-            setHours(h);
-            report(h, minutes);
-          }}
-        />
-        <span aria-hidden="true">:</span>
-        <input
-          ref={minutesRef}
-          inputMode="numeric"
-          placeholder="MM"
-          aria-label={`${label}: minute (00 to 59)`}
-          data-testid={`${testId}-minute`}
-          value={minutes}
-          onChange={(e) => {
-            const m = digits(e.target.value, 59, minutes);
-            setMinutes(m);
-            report(hours, m);
-          }}
-          onBlur={(e) => {
-            const typed = e.currentTarget.value;
-            const m = typed.length === 1 ? `0${typed}` : typed;
-            setMinutes(m);
-            report(hours, m);
-          }}
-        />
-      </span>
+      <input
+        className="edit-input"
+        inputMode="numeric"
+        autoComplete="off"
+        placeholder="HH:MM"
+        maxLength={5}
+        role="combobox"
+        aria-expanded={open}
+        aria-label={`${label} (24-hour time)`}
+        data-testid={testId}
+        value={text}
+        onFocus={() => setOpen(true)}
+        onClick={() => setOpen(true)}
+        onChange={(e) => {
+          const next = typedTime(e.target.value);
+          if (next === null) return;
+          setText(next);
+          setActive(-1);
+          onChange(complete(next));
+        }}
+        onBlur={(e) => {
+          const done = finishedTime(e.currentTarget.value);
+          setText(done);
+          onChange(complete(done));
+          setOpen(false);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            setOpen(true);
+            const step = e.key === "ArrowDown" ? 1 : -1;
+            const next = Math.min(Math.max(active + step, 0), options.length - 1);
+            setActive(next);
+            list.current?.children[next]?.scrollIntoView({ block: "nearest" });
+          } else if (e.key === "Enter" && open && active >= 0) {
+            e.preventDefault();
+            choose(options[active]);
+          }
+        }}
+      />
+      {open && (
+        <div className="calendar-time-list" role="listbox" ref={list}>
+          {options.map((time, i) => (
+            <button
+              key={time}
+              type="button"
+              role="option"
+              tabIndex={-1}
+              aria-selected={time === text}
+              className={i === active ? "is-active" : undefined}
+              data-testid={`${testId}-option-${time}`}
+              // Choosing must not take focus from the box first, or the list would close unused
+              onMouseDown={(e) => {
+                e.preventDefault();
+                choose(time);
+              }}
+            >
+              {time}
+            </button>
+          ))}
+        </div>
+      )}
     </label>
   );
 }
@@ -188,7 +252,13 @@ export function CalendarPropertiesDialog({
         )}
         <div className="calendar-props-row">
           <TimeField label="Starts" testId="calendar-start" value={start} onChange={setStart} />
-          <TimeField label="Ends" testId="calendar-end" value={end} onChange={setEnd} />
+          <TimeField
+            label="Ends"
+            testId="calendar-end"
+            value={end}
+            after={start}
+            onChange={setEnd}
+          />
         </div>
         {start !== "" && end !== "" && end <= start && (
           <p className="dialog-error">The end must be after the start.</p>
