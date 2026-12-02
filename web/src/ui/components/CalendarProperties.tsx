@@ -17,6 +17,13 @@ const DAYS = [
   ["sun", "Sun"],
 ] as const;
 
+/** Today's date as the date input writes it (the computer's own day, not UTC). */
+function today(): string {
+  const d = new Date();
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+}
+
 export function CalendarPropertiesDialog({
   subject,
   initial,
@@ -30,12 +37,15 @@ export function CalendarPropertiesDialog({
   onSave: (properties: CalendarProperties) => void;
   onClose: () => void;
 }) {
+  // The date and times are not controlled inputs: React resetting a half-typed time to "" would
+  // wipe what is being typed, so they only report a value once it is complete.
+  const [date, setDate] = useState(initial?.date ?? today());
   const [start, setStart] = useState(initial?.start ?? "");
   const [end, setEnd] = useState(initial?.end ?? "");
   const [days, setDays] = useState<string[]>(initial?.days ?? []);
   const [location, setLocation] = useState(initial?.location ?? "");
   const [description, setDescription] = useState(initial?.description ?? "");
-  const valid = start !== "" && end !== "" && end > start;
+  const valid = date !== "" && start !== "" && end !== "" && end > start;
 
   return (
     <Dialog
@@ -52,7 +62,7 @@ export function CalendarPropertiesDialog({
             className="edit-btn primary"
             data-testid="save-calendar-properties"
             disabled={!valid}
-            onClick={() => onSave({ start, end, days, location, description })}
+            onClick={() => onSave({ date, start, end, days, location, description })}
           >
             {saveLabel}
           </button>
@@ -60,6 +70,16 @@ export function CalendarPropertiesDialog({
       }
     >
       <div className="calendar-props">
+        <label>
+          <span>Date</span>
+          <input
+            type="date"
+            className="edit-input"
+            data-testid="calendar-date"
+            defaultValue={date}
+            onChange={(e) => setDate(e.target.value)}
+          />
+        </label>
         <div className="calendar-props-row">
           <label>
             <span>Starts</span>
@@ -67,7 +87,7 @@ export function CalendarPropertiesDialog({
               type="time"
               className="edit-input"
               data-testid="calendar-start"
-              value={start}
+              defaultValue={start}
               onChange={(e) => setStart(e.target.value)}
             />
           </label>
@@ -77,7 +97,7 @@ export function CalendarPropertiesDialog({
               type="time"
               className="edit-input"
               data-testid="calendar-end"
-              value={end}
+              defaultValue={end}
               onChange={(e) => setEnd(e.target.value)}
             />
           </label>
@@ -125,9 +145,9 @@ export function CalendarPropertiesDialog({
           />
         </label>
         <p className="dialog-text muted">
-          Applied to upcoming events Claude created for it. The days are what Claude uses when you
-          ask it to schedule. If you change an event in your calendar, the change shows here after
-          the next sync.
+          Time, location and description are applied to upcoming events Claude created for it. The
+          date and days are what Claude uses when you ask it to schedule. If you change an event in
+          your calendar, the change shows here after the next sync.
         </p>
       </div>
     </Dialog>

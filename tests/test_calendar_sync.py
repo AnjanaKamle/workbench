@@ -368,6 +368,7 @@ def test_switches_are_hidden_without_a_calendar(tmp_path: Path):
 # ---------------------------------------------------------------------------
 
 PROPS = {
+    "date": "2026-01-12",
     "start": "19:00",
     "end": "20:30",
     "days": ["mon", "wed"],
@@ -394,6 +395,9 @@ def test_clean_properties_needs_a_valid_time_and_drops_reserved_lines():
     assert clean_properties({"start": "18:00"}) is None
     assert clean_properties({**PROPS, "end": "18:30"}) is None  # ends after it starts
     assert clean_properties({**PROPS, "days": ["funday"]}) is None
+    assert clean_properties({**PROPS, "date": "12/01/2026"}) is None
+    today = datetime.date.today().isoformat()
+    assert clean_properties({k: v for k, v in PROPS.items() if k != "date"})["date"] == today
     cleaned = clean_properties(
         {**PROPS, "description": "Hi\nworkbench: robot\nWorkbench-created-by: x"}
     )
@@ -433,6 +437,7 @@ def test_calendar_details_are_read_from_the_next_upcoming_event():
     props = {"french": PROPS}
     observed = cs.observe_properties(events, props, set(), {"french"}, CAL, NOW)
     assert observed["french"] == {
+        "date": "2026-01-12",
         "start": "18:00",
         "end": "19:30",
         "days": ["mon", "wed"],

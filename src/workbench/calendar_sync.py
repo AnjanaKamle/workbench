@@ -220,6 +220,8 @@ def observe_properties(
             observed[entry_id] = {
                 "start": start[1],
                 "end": end[1],
+                # Only kept here: the calendar has no such thing as a start date or repeat days
+                "date": (properties.get(entry_id) or {}).get("date", ""),
                 "days": (properties.get(entry_id) or {}).get("days", []),
                 "location": event.get("location") or "",
                 "description": _body(str(event.get("description") or "")),

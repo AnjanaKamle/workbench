@@ -12,6 +12,7 @@ others take their details from the calendar (see calendar_sync.py).
 
 from __future__ import annotations
 
+import datetime
 import json
 import re
 import threading
@@ -25,13 +26,19 @@ RESERVED_LINE = re.compile(r"^\s*workbench(-created-by)?:", re.IGNORECASE)
 
 
 def clean_properties(raw: object) -> dict | None:
-    """Valid details, or None. The start and end time are required; the rest is optional."""
+    """Valid details, or None. The start and end time are required; the date defaults to today and the
+    rest is optional."""
     if not isinstance(raw, dict):
         return None
     start, end = raw.get("start"), raw.get("end")
     if not (isinstance(start, str) and isinstance(end, str)):
         return None
     if not (TIME_RE.fullmatch(start) and TIME_RE.fullmatch(end)) or end <= start:
+        return None
+    date = raw.get("date") or datetime.date.today().isoformat()  # the day it starts: today if unset
+    try:
+        date = datetime.date.fromisoformat(str(date)).isoformat()
+    except ValueError:
         return None
     days = raw.get("days", [])
     if not isinstance(days, list) or any(d not in DAYS for d in days):
@@ -41,6 +48,7 @@ def clean_properties(raw: object) -> dict | None:
         return None
     lines = [x for x in description.splitlines() if not RESERVED_LINE.match(x)]
     return {
+        "date": date,
         "start": start,
         "end": end,
         "days": [d for d in DAYS if d in days],

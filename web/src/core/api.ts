@@ -184,6 +184,8 @@ export const todayEnabledUrl = "/api/today/enabled";
 /** Calendar switches, kept by this server; body `{enabled: boolean}`. */
 /** Calendar details of a project or learning path. Times are "HH:MM"; days are "mon".."sun". */
 export interface CalendarProperties {
+  /** The day it starts, "YYYY-MM-DD" (today until changed). */
+  date: string;
   start: string;
   end: string;
   days: string[];
