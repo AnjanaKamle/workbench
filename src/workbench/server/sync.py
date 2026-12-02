@@ -225,7 +225,11 @@ class ServerState:
                     ids = entry_ids(out)
                     known = self.calendar_choices.reconcile(ids, self.calendar_save)
                     entries = {i: known[i] for i in ids}
-                out["calendar"] = {"default": self.calendar_save, "entries": entries}
+                out["calendar"] = {
+                    "default": self.calendar_save,
+                    "entries": entries,
+                    "properties": self.calendar_choices.properties() if entries else {},
+                }
             return out
 
 

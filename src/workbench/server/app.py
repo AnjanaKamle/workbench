@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from workbench.calendar_choices import CalendarChoices
+from workbench.calendar_choices import CalendarChoices, clean_properties
 from workbench.calendar_sync import CalendarSyncWorker
 from workbench.config import get_workbench_dir, load_local_config, save_local_config
 from workbench.discovery.github import run_github_discovery
@@ -389,6 +389,24 @@ def create_app(
         if entry_id not in state.get_snapshot_dict()["calendar"]["entries"]:
             raise HTTPException(status_code=404, detail="Unknown project or learning path")
         state.calendar_choices.set(entry_id, enabled)
+        return _write_response(state, state.get_snapshot_dict())
+
+    # Properties (time, days, location, description): written to the entry's upcoming events
+    @app.post("/api/calendar/entries/{entry_id}/properties")
+    async def post_calendar_properties(entry_id: str, request: Request) -> JSONResponse:
+        _require_write_headers(request)
+        body = await _read_json_object(request)
+        if state.calendar_choices is None:
+            raise HTTPException(status_code=404, detail="No calendar is set up")
+        if entry_id not in state.get_snapshot_dict()["calendar"]["entries"]:
+            raise HTTPException(status_code=404, detail="Unknown project or learning path")
+        props = clean_properties(body)
+        if props is None:
+            raise HTTPException(
+                status_code=400,
+                detail="Needs a start and end time (HH:MM, ending after it starts)",
+            )
+        state.calendar_choices.set_properties(entry_id, props)
         return _write_response(state, state.get_snapshot_dict())
 
     # Serve built UI static files if web/dist exists

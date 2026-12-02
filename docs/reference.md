@@ -227,11 +227,15 @@ An event takes part when its owner is the calendar and its description has a lin
 | It is on and an item is done | Sessions up to today get `✅ ` in front of the title; later ones are left alone |
 | It is on and an item is reopened | The `✅ ` is removed |
 | It is switched off | Events that have not started and carry `workbench-created-by: claude` are deleted (up to a year ahead). All others stay |
+| Its Properties change here | Upcoming events with `workbench-created-by: claude` get the new start and end time (their dates stay), location and description |
+| Properties changed in the calendar | The next upcoming such event is read back, so Workbench shows what the calendar has |
 | It is off | Nothing |
 
-Workbench never creates or moves events.
+Workbench never creates events.
 
-**Switches.** When `calendar_id` is set, each project and learning path header has **Add to calendar**, and Settings has **Save to calendar**, the starting choice for new ones. Entries that exist when the choices are first saved start off, and changing the default never changes an existing choice. Choices are kept in `~/.workbench/calendar.json` on the server's computer, not in `workbench-data`. The snapshot carries `calendar: {default, entries}`; `POST /api/calendar/default` and `POST /api/calendar/entries/{id}` take `{"enabled": bool}`.
+**Switches.** When `calendar_id` is set, each project and learning path header has **Add to calendar**, and Settings has **Save to calendar**, the starting choice for new ones. Entries that exist when the choices are first saved start off, and changing the default never changes an existing choice. Choices are kept in `~/.workbench/calendar.json` on the server's computer, not in `workbench-data`. The snapshot carries `calendar: {default, entries, properties}`; `POST /api/calendar/default` and `POST /api/calendar/entries/{id}` take `{"enabled": bool}`.
+
+**Properties.** An entry that is on has a **Properties** button: `start` and `end` (`HH:MM`, required; the end after the start), `days` (`mon` to `sun`, what an agent uses when asked to schedule), and an optional `location` and `description`. Turning an entry on for the first time asks for the time. They are kept in `calendar.json` until written to events; lines of a description that start with `workbench:` or `workbench-created-by:` are dropped. `POST /api/calendar/entries/{id}/properties` takes them as one object.
 
 ```toml
 calendar_id = "<calendar id>"                  # empty (the default) turns the sync off

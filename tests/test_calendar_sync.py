@@ -264,7 +264,7 @@ def test_worker_waits_batches_retries_and_remembers(tmp_path: Path):
     choices = CalendarChoices(tmp_path / "calendar.json")
     choices.reconcile(["french"], default=False)
 
-    def run(cfg, snapshot, included, removed):
+    def run(cfg, snapshot, included, removed, choices=None):
         runs.append((set(included), set(removed)))
         if failing[0]:
             raise cs.CalendarSyncError("offline")
@@ -335,7 +335,7 @@ def test_default_applies_to_new_entries_only_and_choices_persist(tmp_path: Path)
     state, client = switch_client(tmp_path, "old")
     with client:
         calendar = client.get("/api/snapshot").json()["calendar"]
-        assert calendar == {"default": True, "entries": {"old": False}}
+        assert calendar == {"default": True, "entries": {"old": False}, "properties": {}}
         state.snapshot["projects"].append({"id": "made-while-on"})
         # Changing the default must not change an entry that already exists
         answer = post(client, "/api/calendar/default", {"enabled": False}).json()
@@ -361,3 +361,136 @@ def test_switches_are_hidden_without_a_calendar(tmp_path: Path):
         assert "calendar" not in client.get("/api/snapshot").json()
         assert post(client, "/api/calendar/default", {"enabled": True}).status_code == 404
         assert post(client, "/api/calendar/entries/old", {"enabled": True}).status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Properties: time, location and description, kept in step with upcoming events
+# ---------------------------------------------------------------------------
+
+PROPS = {
+    "start": "19:00",
+    "end": "20:30",
+    "days": ["mon", "wed"],
+    "location": "Library",
+    "description": "Bring notes",
+}
+
+
+def made_event(event_id="m", day="2026-01-12", **extra):
+    return event(
+        event_id,
+        "Verbs",
+        tag="french",
+        day=day,
+        description="Old note\nworkbench: french\nworkbench-created-by: claude",
+        end={"dateTime": f"{day}T19:30:00+05:30"},
+        **extra,
+    )
+
+
+def test_clean_properties_needs_a_valid_time_and_drops_reserved_lines():
+    from workbench.calendar_choices import clean_properties
+
+    assert clean_properties({"start": "18:00"}) is None
+    assert clean_properties({**PROPS, "end": "18:30"}) is None  # ends after it starts
+    assert clean_properties({**PROPS, "days": ["funday"]}) is None
+    cleaned = clean_properties(
+        {**PROPS, "description": "Hi\nworkbench: robot\nWorkbench-created-by: x"}
+    )
+    assert cleaned["description"] == "Hi"
+
+
+def test_properties_change_moves_only_upcoming_agent_made_events_of_that_entry():
+    events = [
+        made_event("future"),
+        made_event("past", day="2026-01-09"),
+        event("by-hand", "Mine", tag="french", day="2026-01-12"),
+        made_event("other-entry").copy()
+        | {"description": AGENT_MADE.replace("french/past", "robot")},
+    ]
+    changes = cs.plan_properties(events, {"french": PROPS}, {"french"}, CAL, NOW)
+    assert [c.event_id for c in changes] == ["future"]
+    fields = dict(changes[0].fields)
+    assert fields["startTime"] == "2026-01-12T19:00:00"
+    assert fields["endTime"] == "2026-01-12T20:30:00"
+    assert fields["location"] == "Library"
+    # The tag lines stay, after the typed description
+    assert fields["description"] == "Bring notes\nworkbench: french\nworkbench-created-by: claude"
+
+
+def test_nothing_changes_when_the_event_already_matches_or_is_not_waiting():
+    same = made_event("same")
+    same["start"] = {"dateTime": "2026-01-12T19:00:00+05:30"}
+    same["end"] = {"dateTime": "2026-01-12T20:30:00+05:30"}
+    same["location"] = "Library"
+    same["description"] = "Bring notes\nworkbench: french\nworkbench-created-by: claude"
+    assert cs.plan_properties([same], {"french": PROPS}, {"french"}, CAL, NOW) == []
+    assert cs.plan_properties([made_event()], {"french": PROPS}, set(), CAL, NOW) == []
+
+
+def test_calendar_details_are_read_from_the_next_upcoming_event():
+    events = [made_event("later", day="2026-01-14"), made_event("next", location="Home")]
+    props = {"french": PROPS}
+    observed = cs.observe_properties(events, props, set(), {"french"}, CAL, NOW)
+    assert observed["french"] == {
+        "start": "18:00",
+        "end": "19:30",
+        "days": ["mon", "wed"],
+        "location": "Home",
+        "description": "Old note",
+    }
+    # Not while a change made here is waiting to be written, or when the entry is off
+    assert cs.observe_properties(events, props, {"french"}, {"french"}, CAL, NOW) == {}
+    assert cs.observe_properties(events, props, set(), set(), CAL, NOW) == {}
+
+
+def test_sync_writes_properties_then_clears_them(monkeypatch, tmp_path):
+    choices = CalendarChoices(tmp_path / "calendar.json")
+    choices.reconcile(["french"], True)
+    choices.set("french", True)
+    choices.set_properties("french", PROPS)
+    ev = made_event()
+    edit = {"calendarId": CAL, "eventId": "m", "notificationLevel": "NONE"}
+    edit |= {
+        "startTime": "2026-01-12T19:00:00",
+        "endTime": "2026-01-12T20:30:00",
+        "location": "Library",
+        "description": "Bring notes\nworkbench: french\nworkbench-created-by: claude",
+    }
+    fake_agent(
+        monkeypatch,
+        log_of(("list_events", list_args(), {"events": [ev]})),
+        log_of(("update_event", edit, {"id": "m"})),
+    )
+    changes = cs.sync(CFG, SNAPSHOT, {"french"}, now=NOW, choices=choices)
+    assert [c.event_id for c in changes] == ["m"]
+    assert choices.dirty() == set()
+    assert choices.properties()["french"]["start"] == "19:00"
+
+
+def test_unconfirmed_properties_edit_keeps_it_waiting(monkeypatch, tmp_path):
+    choices = CalendarChoices(tmp_path / "calendar.json")
+    choices.reconcile(["french"], True)
+    choices.set("french", True)
+    choices.set_properties("french", PROPS)
+    fake_agent(
+        monkeypatch,
+        log_of(("list_events", list_args(), {"events": [made_event()]})),
+        log_of(),
+    )
+    with pytest.raises(cs.CalendarSyncError):
+        cs.sync(CFG, SNAPSHOT, {"french"}, now=NOW, choices=choices)
+    assert choices.dirty() == {"french"}
+
+
+def test_properties_endpoint_validates_and_shows_them(tmp_path: Path):
+    save_local_config(CFG)
+    _, client = switch_client(tmp_path, "old")
+    with client:
+        client.get("/api/snapshot")
+        path = "/api/calendar/entries/old/properties"
+        assert post(client, path, {"start": "18:00"}).status_code == 400
+        assert post(client, "/api/calendar/entries/nope/properties", PROPS).status_code == 404
+        assert post(client, path, PROPS, {}).status_code == 403
+        answer = post(client, path, PROPS).json()
+        assert answer["snapshot"]["calendar"]["properties"] == {"old": PROPS}

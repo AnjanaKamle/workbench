@@ -94,6 +94,7 @@ export {
   todayEnabledUrl,
   calendarUrls,
   todayBody,
+  type CalendarProperties,
   type SnapshotData,
   type SyncStatus,
   type WriteResult,

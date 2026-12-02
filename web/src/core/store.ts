@@ -27,6 +27,7 @@ import {
   todayEnabledUrl,
   calendarUrls,
   todayUrl,
+  type CalendarProperties,
   type SnapshotData,
   type SyncStatus,
   type WorkbenchApi,
@@ -180,6 +181,8 @@ export const pendingKeys = {
   calendarDefault: "calendar-default",
   /** A save of one project's or learning path's "Add to calendar" switch. */
   calendarEntry: (id: string) => `calendar-entry:${id}`,
+  /** A save of one entry's calendar Properties. */
+  calendarProperties: (id: string) => `calendar-properties:${id}`,
 };
 
 // Text-field shapes accepted by the fields endpoints. "" removes an optional field; name can't be "".
@@ -637,6 +640,8 @@ export interface WorkbenchActions {
   setCalendarDefault: (on: boolean) => Promise<boolean>;
   /** Add a project or learning path to the calendar, or take it off (optimistic). */
   setCalendarEntry: (id: string, on: boolean) => Promise<boolean>;
+  /** Save the calendar details of a project or learning path (optimistic). */
+  setCalendarProperties: (id: string, properties: CalendarProperties) => Promise<boolean>;
   /** The shared "apply locally, POST, adopt server result, revert on failure" pattern. */
   optimisticWrite: (write: OptimisticWrite) => Promise<boolean>;
 }
@@ -1308,6 +1313,24 @@ export function createWorkbench(options: CreateWorkbenchOptions = {}): Workbench
       failureMessage: "Could not change Add to calendar — reverted.",
     });
 
+  const setCalendarProperties: WorkbenchActions["setCalendarProperties"] = (id, properties) => {
+    const before = state.snapshot.calendar?.properties[id];
+    const put = (s: SnapshotData, value: CalendarProperties | undefined) =>
+      withCalendar(s, (c) => {
+        const next = { ...c.properties };
+        if (value) next[id] = value;
+        else delete next[id];
+        return { ...c, properties: next };
+      });
+    return optimisticWrite({
+      key: pendingKeys.calendarProperties(id),
+      request: (a) => a.postJson(calendarUrls.properties(id), properties),
+      apply: (s) => put(s, properties),
+      revert: (s) => put(s, before),
+      failureMessage: "Could not save the calendar details — reverted.",
+    });
+  };
+
   const addToToday: WorkbenchActions["addToToday"] = async (entry) => {
     const today = todayOf(state.snapshot);
     if (hasEntry(today, entry)) return true;
@@ -1373,6 +1396,7 @@ export function createWorkbench(options: CreateWorkbenchOptions = {}): Workbench
     setTodayEnabled,
     setCalendarDefault,
     setCalendarEntry,
+    setCalendarProperties,
     dismissError: () => setState((s) => (s.lastError ? { ...s, lastError: null } : s)),
     optimisticWrite,
   };

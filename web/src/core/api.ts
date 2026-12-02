@@ -24,7 +24,12 @@ export interface SnapshotData {
    * Calendar switches: `default` is the starting choice for new projects and learning paths,
    * `entries` the choice of each one by id. Absent when the server has no calendar set up.
    */
-  calendar?: { default: boolean; entries: Record<string, boolean> };
+  calendar?: {
+    default: boolean;
+    entries: Record<string, boolean>;
+    /** Time, repeat days, location and description of each entry, once set (see CalendarProperties). */
+    properties: Record<string, CalendarProperties>;
+  };
   commit: string | null;
   synced_at: string | null;
 }
@@ -177,9 +182,19 @@ export const todayUrl = "/api/today";
 export const todayEnabledUrl = "/api/today/enabled";
 
 /** Calendar switches, kept by this server; body `{enabled: boolean}`. */
+/** Calendar details of a project or learning path. Times are "HH:MM"; days are "mon".."sun". */
+export interface CalendarProperties {
+  start: string;
+  end: string;
+  days: string[];
+  location: string;
+  description: string;
+}
+
 export const calendarUrls = {
   default: "/api/calendar/default",
   entry: (id: string) => `/api/calendar/entries/${enc(id)}`,
+  properties: (id: string) => `/api/calendar/entries/${enc(id)}/properties`,
 };
 
 /** Body of POST /api/today: the day the list is for and the roots, in order. */

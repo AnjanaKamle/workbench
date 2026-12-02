@@ -170,3 +170,77 @@
 .calendar-toggle:disabled {
   cursor: wait;
 }
+
+.calendar-properties-btn {
+  flex-shrink: 0;
+  padding: 4px 12px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text-muted);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.calendar-properties-btn:hover {
+  color: var(--text-primary);
+}
+
+.calendar-props {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.calendar-props label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.calendar-props-row {
+  display: flex;
+  gap: 10px;
+}
+
+.calendar-props-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.calendar-day {
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text-muted);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.calendar-day[aria-pressed="true"] {
+  color: #fff;
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+}
+
+fieldset.calendar-props-days {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.calendar-props-days legend {
+  width: 100%;
+  margin-bottom: 4px;
+  padding: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
