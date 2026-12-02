@@ -533,3 +533,17 @@ def test_cli_passes_the_choices_so_properties_are_written(monkeypatch, tmp_path:
     result = CliRunner().invoke(agents.app, ["calendar-sync", "--dry-run"])
     assert result.exit_code == 0, result.output
     assert isinstance(seen["choices"], CalendarChoices)
+
+
+def test_saved_details_survive_their_date_passing(tmp_path: Path):
+    path = tmp_path / "calendar.json"
+    old = {**PROPS, "date": "2019-05-01"}
+    path.write_text(
+        json.dumps({"entries": {"french": True}, "remove": [], "properties": {"french": old}}),
+        encoding="utf-8",
+    )
+    choices = CalendarChoices(path)
+    assert choices.properties()["french"]["start"] == "19:00"  # kept
+    from workbench.calendar_choices import clean_properties
+
+    assert clean_properties(old) is None  # but not accepted as new

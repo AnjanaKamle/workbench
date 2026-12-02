@@ -27,9 +27,10 @@ TIME_RE = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 RESERVED_LINE = re.compile(r"^\s*workbench(-created-by)?:", re.IGNORECASE)
 
 
-def clean_properties(raw: object) -> dict | None:
+def clean_properties(raw: object, new: bool = True) -> dict | None:
     """Valid details, or None. The start and end time are required; the date defaults to today and the
-    rest is optional."""
+    rest is optional. `new` also limits how far from today the date may be: details already saved
+    are not held to that, or a date that has since passed would lose its time."""
     if not isinstance(raw, dict):
         return None
     start, end = raw.get("start"), raw.get("end")
@@ -44,11 +45,8 @@ def clean_properties(raw: object) -> dict | None:
     except ValueError:
         return None
     # Not long past (a saved date stays valid for a while) and not absurdly far ahead
-    if (
-        not today - datetime.timedelta(days=366)
-        <= day
-        <= today + datetime.timedelta(days=366 * MAX_YEARS_AHEAD)
-    ):
+    low = today - datetime.timedelta(days=366)
+    if new and not low <= day <= today + datetime.timedelta(days=366 * MAX_YEARS_AHEAD):
         return None
     date = day.isoformat()
     days = raw.get("days", [])
@@ -82,7 +80,7 @@ class CalendarChoices:
                 "properties": {
                     k: p
                     for k, v in data.get("properties", {}).items()
-                    if (p := clean_properties(v))
+                    if (p := clean_properties(v, new=False))
                 },
                 "dirty": set(data.get("dirty", [])),
             }
@@ -170,7 +168,7 @@ class CalendarChoices:
                 if state["properties"].get(entry_id) == props:
                     state["dirty"].discard(entry_id)
             for entry_id, props in observed.items():
-                if entry_id not in state["dirty"] and (p := clean_properties(props)):
+                if entry_id not in state["dirty"] and (p := clean_properties(props, new=False)):
                     state["properties"][entry_id] = p
             self._save(state)
 

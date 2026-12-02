@@ -245,9 +245,18 @@ fieldset.calendar-props-days {
   color: var(--text-muted);
 }
 
-/* The header controls wrap instead of overflowing when Add to calendar makes the row crowded */
+/* Add to calendar makes the header controls wider: when the title would be squeezed, they drop
+   onto their own line instead of overlapping it */
+.centre-project-title-row {
+  flex-wrap: wrap;
+}
+
+.centre-project-title-text {
+  flex: 1 1 9rem;
+}
+
 .header-status-control {
-  flex-shrink: 1;
+  max-width: 100%;
   flex-wrap: wrap;
   justify-content: flex-end;
 }
